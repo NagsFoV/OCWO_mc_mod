@@ -53,6 +53,7 @@ Fonctionnement :
 | [04-vapeur-et-nuages.md](04-vapeur-et-nuages.md) | Forme de la vapeur et des nuages : options et recommandation |
 | [05-problemes-connus.md](05-problemes-connus.md) | Problèmes relevés à corriger ou à surveiller |
 | [06-pression.md](06-pression.md) | Pression de l'eau : charge hydraulique, vases communicants, tests et performance |
+| [07-cycle-de-l-eau.md](07-cycle-de-l-eau.md) | Cycle de l'eau : niveau de la mer, grands réservoirs (mers), lacs colmatés, sources, géothermie |
 
 ## Conventions
 

@@ -168,5 +168,5 @@ Détail dans `03-humidite-et-etats-des-blocs.md`, « Rendu visuel des stades d'h
 
 ### Reste du point B
 
-- **5. Boucle lac → humidité → source** : pas encore codé. La règle par défaut couperait aussi les sources de pente de l'étape 5, parce que la pluie ne mouille pas encore le sol. J'ai donc proposé un choix : A, l'eau venue d'un plan d'eau ne sort jamais en source ; ou B, une source sort toujours au moins 1 bloc plus bas que le bloc qui suinte, et jamais dans une eau déjà là. J'attends la réponse.
+- **5. Boucle lac → humidité → source** : **remplacé le 17/12/2026** par les règles du cycle de l'eau (`07-cycle-de-l-eau.md`, branche `cycle-eau`). Ancien texte : pas encore codé. La règle par défaut couperait aussi les sources de pente de l'étape 5, parce que la pluie ne mouille pas encore le sol. J'ai donc proposé un choix : A, l'eau venue d'un plan d'eau ne sort jamais en source ; ou B, une source sort toujours au moins 1 bloc plus bas que le bloc qui suinte, et jamais dans une eau déjà là. J'attends la réponse.
 - **Jar** : celui de `5d055ce` (éponges v2, point A) est construit. Son installation dans le profil a été refusée par le contrôle des permissions, faute d'un « oui » de Valentin dans mon fil. Le profil a toujours `3d3414a`.
