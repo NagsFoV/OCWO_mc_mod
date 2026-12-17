@@ -159,7 +159,7 @@ public final class MoistureSimulation {
 		// sponges (ocean monuments): a dry sponge is dry, a wet one full (not saturated because under sea level)
 		if (io.github.nagsfov.ocwo.sponge.OcwoSponges.isAnySponge(state)) return state.is(net.minecraft.world.level.block.Blocks.WET_SPONGE) ? cap : 0;
 		Moisture.Stage stage;
-		if (pos.getY() < level.getSeaLevel()) {
+		if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, pos)) {
 			stage = Moisture.Stage.SATURE;
 		} else {
 			var biome = level.getBiome(pos);
@@ -361,6 +361,13 @@ public final class MoistureSimulation {
 		MoistureProps props = MoistureData.get(state);
 		int h = units(pos);
 		if (props == null || !props.holdsMoisture()) {
+			if (h > 0 && io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, pos)) {
+				// under the sea level, the ground is the water table: what is left goes to the zone's reserve (a tunnel
+				// dug there stays dry, 07 rule 1)
+				io.github.nagsfov.ocwo.fluids.WaterReserves.get(level).giveUnits(level, pos, h);
+				setUnits(pos, 0);
+				return false;
+			}
 			// The block can no longer hold moisture (mined, replaced): release it as water here or next to it.
 			if (h > 0 && !state.isAir() && state.isCollisionShapeFullBlock(level, pos) && level.getFluidState(pos).isEmpty()) {
 				// moisture left in a full block that holds none (stone of a world saved before 19/11/2026, or a block
@@ -380,6 +387,7 @@ public final class MoistureSimulation {
 			h = props.fixedWater();
 			setUnits(pos, h);
 		}
+		if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, pos)) return stepWaterTable(pos, state, props);
 		int start = h;
 		boolean supply = false;
 		boolean waterAround = false;
@@ -413,6 +421,23 @@ public final class MoistureSimulation {
 			if (!ground(np, ns)) continue;
 			int h2 = units(n);
 			int c2 = np.capacity();
+			if (d == Direction.DOWN && io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, n)) {
+				// the water table under the sea level (07 rule 1): what soaks into it goes to the zone's reserve, the
+				// block below keeps its moisture; gravity drains a wet block down to about three quarters
+				int perm = Math.min(props.permeability(state, d), np.permeability(ns, d.getOpposite()));
+				if (perm <= 0) continue;
+				long num = (long) h * c2 - (long) h2 * cap + (long) cap * c2 / 4;
+				if (num <= 0) continue;
+				long x = num / (cap + c2) * perm / 10;
+				if (x == 0 && random.nextInt(10) < perm) x = 1;
+				x = Math.min(x, h);
+				if (x <= 0) continue;
+				h -= (int) x;
+				int up = evaporate(pos, (int) x);
+				io.github.nagsfov.ocwo.fluids.WaterReserves.get(level).giveUnits(level, n, x - up);
+				infiltrated += x - up;
+				continue;
+			}
 			if (d != Direction.DOWN && h2 >= c2) supply = true;
 			int perm = Math.min(props.permeability(state, d), np.permeability(ns, d.getOpposite()));
 			if (perm <= 0 || h2 >= c2) continue;
@@ -472,6 +497,35 @@ public final class MoistureSimulation {
 			return true;
 		}
 		return h != start || waterAround || (h > 0 && hasPorousNeighbourToFill(pos, state, props, h));
+	}
+
+	/** Diagnostics and tests: units that soaked into the water table, to the zones' reserves (07 rule 1). */
+	public static long infiltrated;
+
+	/**
+	 * A block under the original sea level (07 rule 1): the water table of its zone. No moisture moves to its
+	 * neighbours and it never seeps; water that moves next to it soaks in (one level per step, like an absorption,
+	 * evaporation included) and goes to the zone's reserve: the block keeps its moisture.
+	 */
+	private boolean stepWaterTable(BlockPos pos, BlockState state, MoistureProps props) {
+		RandomSource random = level.getRandom();
+		for (Direction d : Direction.values()) {
+			BlockPos n = pos.relative(d);
+			if (!level.isLoaded(n)) continue;
+			FluidState fs = level.getFluidState(n);
+			if (!isWater(fs) || io.github.nagsfov.ocwo.fluids.WaterRest.isInert(level, n)) continue;
+			int perm = props.permeability(state, d);
+			if (perm <= 0 || random.nextInt(10) >= perm) continue;
+			if (!canTakeWaterFrom(level.getBlockState(n))) continue;
+			if (fs.getType() instanceof FlowingFluid ff && fs.getAmount() > 0) {
+				FluidUtils.setFluid(level, n, ff, fs.getAmount() - 1, false);
+				int up = evaporate(pos, U);
+				io.github.nagsfov.ocwo.fluids.WaterReserves.get(level).giveUnits(level, pos, U - up);
+				infiltrated += U - up;
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -546,7 +600,7 @@ public final class MoistureSimulation {
 	 * block that just gave its level is not saturated any more, the outlet is still the cluster's).
 	 */
 	private boolean validOutlet(BlockPos o) {
-		if (!canTakeWater(o)) return false;
+		if (!canTakeWater(o) || io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, o)) return false;
 		for (Direction d : new Direction[]{Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST}) {
 			BlockPos n = o.relative(d);
 			if (!level.isLoaded(n)) continue;
@@ -629,6 +683,7 @@ public final class MoistureSimulation {
 			for (Direction d : SEEP_DIRS) {
 				BlockPos n = c.relative(d);
 				if (n.getY() > start.getY() || cp.permeability(cs, d) <= 0) continue;
+				if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, n)) continue; // no source under the sea level
 				if ((best == null || n.getY() < best.getY()) && canTakeWater(n)) best = n;
 			}
 			if (seen.size() >= SOURCE_SEARCH) continue;
@@ -638,6 +693,7 @@ public final class MoistureSimulation {
 				BlockState ns = level.getBlockState(n);
 				MoistureProps np = MoistureData.get(ns);
 				if (!ground(np, ns) || units(n) < np.capacity()) continue;
+				if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, n)) continue; // the water table makes no source
 				if (Math.min(cp.permeability(cs, d), np.permeability(ns, d.getOpposite())) <= 0) continue;
 				seen.add(n.asLong());
 				queue.add(n);
