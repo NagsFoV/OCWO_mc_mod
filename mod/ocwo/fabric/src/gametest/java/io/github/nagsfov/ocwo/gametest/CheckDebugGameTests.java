@@ -62,7 +62,7 @@ public class CheckDebugGameTests {
 
 	/**
 	 * Reservoirs group and display (Valentin, 19/11/2026): a lake of natural water (written like the generation) is
-	 * seen as a reservoir, a saturated gravel block as a saturated cluster with its outlet; the group and the display
+	 * seen as a reservoir, a saturated moss block as a saturated cluster with its outlet; the group and the display
 	 * are for operators; the display packet carries the lake's surface and the saturated block, and survives encoding.
 	 */
 	@GameTest(maxTicks = 40)
@@ -76,13 +76,13 @@ public class CheckDebugGameTests {
 					BlockPos p = h.absolutePos(new BlockPos(x, y, z));
 					level.getChunkAt(p).setBlockState(p, inside ? Blocks.WATER.defaultBlockState() : Blocks.OBSIDIAN.defaultBlockState(), 0);
 				}
-		// a saturated gravel block on obsidian, an empty cell beside it (its outlet)
-		h.setBlock(new BlockPos(7, 1, 2), Blocks.OBSIDIAN);
+		// a saturated moss block (it does not fall), an empty cell under it (its outlet: at least one block lower, 07 rule 7)
+		h.setBlock(new BlockPos(7, 1, 2), Blocks.AIR);
 		h.setBlock(new BlockPos(8, 1, 2), Blocks.OBSIDIAN);
-		h.setBlock(new BlockPos(7, 2, 2), Blocks.GRAVEL);
+		h.setBlock(new BlockPos(7, 2, 2), Blocks.MOSS_BLOCK);
 		var moisture = io.github.nagsfov.ocwo.fluids.CustomFluidTicks.get(level).moisture();
 		BlockPos gravel = h.absolutePos(new BlockPos(7, 2, 2));
-		int cap = io.github.nagsfov.ocwo.moisture.MoistureData.get(Blocks.GRAVEL.defaultBlockState()).capacity();
+		int cap = io.github.nagsfov.ocwo.moisture.MoistureData.get(Blocks.MOSS_BLOCK.defaultBlockState()).capacity();
 		ServerPlayer player = h.makeMockServerPlayerInLevel();
 		BlockPos above = h.absolutePos(new BlockPos(2, 5, 2)); // (under the barrier ceiling of the test area)
 		player.teleportTo(above.getX() + 0.5, above.getY(), above.getZ() + 0.5);
@@ -100,7 +100,7 @@ public class CheckDebugGameTests {
 				if (!body.startsWith("ocwo.debug.res.body.reservoir" + DebugPayload.SEP + "16" + DebugPayload.SEP + "16"))
 					h.fail("the lake should be a reservoir of 16 surface blocks that can all go down: " + body + " (water at the centre: " + level.getFluidState(h.absolutePos(new BlockPos(2, 3, 2))) + ", eye " + player.getEyePosition() + ", view " + player.getViewVector(1.0F) + ", hit " + clipInfo(level, player) + ")");
 				if (lines.stream().noneMatch(l -> l.startsWith("ocwo.debug.res.zone"))) h.fail("no zone line: " + lines);
-				// the saturated gravel: one block, its outlet beside it
+				// the saturated moss: one block, its outlet under it
 				var cluster = moisture.inspectCluster(gravel);
 				if (cluster == null || cluster.blocks() != 1 || cluster.outlet() == null)
 					h.fail("saturated gravel: cluster of 1 block with an outlet expected: " + cluster);

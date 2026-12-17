@@ -34,7 +34,7 @@ import net.minecraft.world.level.material.Fluids;
  *   <li>transmission: shares moisture with porous neighbours, by fill ratio and permeability, biased downwards;</li>
  *   <li>seepage: a saturated block that still has a supply gives one level of water, unless it retains its water or
  *   changes state at that stage; the level comes out at the outlet of its saturated cluster (zone source): the lowest
- *   free cell below or beside the cluster, never above the block, recorded by the zone and reused;</li>
+ *   free cell without water below or beside the cluster, at least one block lower than the block (07 rule 7), recorded by the zone and reused;</li>
  *   <li>state change: e.g. dirt to mud when wet, mud back to dirt when dry (hysteresis); moisture is kept.</li>
  * </ol>
  * Water is conserved exactly: 1 water level = {@link Moisture#UNITS_PER_LEVEL} units of moisture.
@@ -574,7 +574,8 @@ public final class MoistureSimulation {
 	public static long sourceSearches, sourceSeeps;
 
 	/**
-	 * Zone source (03, "Sources de zone"): where the water of the saturated cluster of pos comes out. An outlet recorded
+	 * Zone source (03, "Sources de zone"; 07 rule 7): where the water of the saturated cluster of pos comes out, at
+	 * least one block lower than pos. An outlet recorded
 	 * by the zone of pos is reused while it is free and still touches the wet blocks (no new search); otherwise the
 	 * cluster's best outlet is searched (bounded, deterministic) and the zone records it. Null: no outlet.
 	 */
@@ -584,16 +585,28 @@ public final class MoistureSimulation {
 		var list = ledger.sourcesOf(zone);
 		for (int i = 0; i < list.size(); i++) {
 			BlockPos o = BlockPos.of(list.getLong(i));
-			if (o.getY() > pos.getY() || Math.abs(o.getX() - pos.getX()) > SOURCE_RADIUS || pos.getY() - o.getY() > SOURCE_RADIUS
+			if (o.getY() >= pos.getY() || Math.abs(o.getX() - pos.getX()) > SOURCE_RADIUS || pos.getY() - o.getY() > SOURCE_RADIUS
 					|| Math.abs(o.getZ() - pos.getZ()) > SOURCE_RADIUS) continue; // another cluster's
 			if (validOutlet(o)) return o;
 			ledger.removeSource(zone, list.getLong(i)); // filled, blocked, or no longer touching wet blocks
 			i--;
 		}
+		long now = level.getGameTime();
+		if (now < noOutletUntil.getOrDefault(pos.asLong(), Long.MIN_VALUE)) return null; // searched lately, nothing
 		BlockPos found = searchOutlet(pos);
-		if (found != null) ledger.addSource(zone, found);
+		if (found != null) {
+			ledger.addSource(zone, found);
+		} else {
+			// nothing lower to come out at (the bottom of a saturated wall): not searched again for a while
+			if (noOutletUntil.size() >= 4096) noOutletUntil.clear();
+			noOutletUntil.put(pos.asLong(), now + NO_OUTLET_TICKS);
+		}
 		return found;
 	}
+
+	/** A block whose cluster has no outlet is not searched again for this long (not saved). */
+	private static final int NO_OUTLET_TICKS = 200;
+	private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap noOutletUntil = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 
 	/**
 	 * Free (it can take a level) and next to a block of the wet ground above it or beside it (saturated or not: the
@@ -612,8 +625,8 @@ public final class MoistureSimulation {
 
 	/**
 	 * The best outlet of the saturated cluster of start: breadth first through the saturated blocks (fixed order, up to
-	 * {@link #SOURCE_SEARCH} blocks, through faces that let water through), the free cells below or beside them, never
-	 * above start; the lowest wins, the first found on a tie.
+	 * {@link #SOURCE_SEARCH} blocks, through faces that let water through), the free cells without water below or beside
+	 * them, at least one block lower than start; the lowest wins, the first found on a tie.
 	 */
 	private BlockPos searchOutlet(BlockPos start) {
 		sourceSearches++;
@@ -682,9 +695,10 @@ public final class MoistureSimulation {
 			if (!ground(cp, cs)) continue;
 			for (Direction d : SEEP_DIRS) {
 				BlockPos n = c.relative(d);
-				if (n.getY() > start.getY() || cp.permeability(cs, d) <= 0) continue;
+				// at least one block lower than the seeping block (07 rule 7)
+				if (n.getY() >= start.getY() || cp.permeability(cs, d) <= 0) continue;
 				if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, n)) continue; // no source under the sea level
-				if ((best == null || n.getY() < best.getY()) && canTakeWater(n)) best = n;
+				if ((best == null || n.getY() < best.getY()) && canTakeNewSource(n)) best = n;
 			}
 			if (seen.size() >= SOURCE_SEARCH) continue;
 			for (Direction d : CLUSTER_ORDER) {
@@ -700,6 +714,16 @@ public final class MoistureSimulation {
 			}
 		}
 		return new Cluster(seen.size(), seen.size() >= SOURCE_SEARCH, best);
+	}
+
+	/**
+	 * A new source can be born in this cell: air or replaceable, with no water in it (never into water already there,
+	 * 07 rule 7). A source already recorded keeps flowing into its own water ({@link #validOutlet}).
+	 */
+	private boolean canTakeNewSource(BlockPos n) {
+		if (!level.isLoaded(n) || !level.getFluidState(n).isEmpty()) return false;
+		BlockState ns = level.getBlockState(n);
+		return ns.isAir() || ns.canBeReplaced(Fluids.WATER);
 	}
 
 	/** This cell can take one more water level (air, replaceable, or water that is not full and not falling). */
