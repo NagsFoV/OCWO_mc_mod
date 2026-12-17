@@ -195,6 +195,92 @@ public final class SurfaceReservoirs extends SavedData {
 		public int chunks() {
 			return nodes.size();
 		}
+
+		public long id() {
+			return id;
+		}
+
+		/** Debug: real water of its columns (levels, from their bottom to their top) and when it was counted. */
+		long waterLevels = -1, waterCountedAt = Long.MIN_VALUE;
+	}
+
+	/** Kinds of reservoirs, for the debug display. */
+	public enum Kind {
+		/** The sea at its original height (its surface just under the sea level). */
+		SEA,
+		/** A closed lake (above the sea level). */
+		LAKE,
+		/** Open: it touches chunks not generated yet. */
+		OPEN,
+		/** Smaller than a large reservoir: ordinary water. */
+		SMALL;
+
+		public String key() {
+			return "ocwo.debug.kind." + name().toLowerCase(java.util.Locale.ROOT);
+		}
+	}
+
+	/** The kind of a reservoir. */
+	public static Kind kind(ServerLevel level, Reservoir r) {
+		if (r.surface < minSurface(level)) return Kind.SMALL;
+		if (!r.closed()) return Kind.OPEN;
+		BlockPos col = anyColumn(r);
+		return col != null && r.y0 == WaterCycle.seaLevel(level, col.getX(), col.getZ()) - 1 ? Kind.SEA : Kind.LAKE;
+	}
+
+	/**
+	 * Real water of a reservoir, in levels: each column from its bottom to its top, loaded or not (counted again at
+	 * most once a second). The stock comes on top of it.
+	 */
+	public long waterLevels(ServerLevel level, Reservoir r) {
+		long now = level.getGameTime();
+		if (r.waterLevels >= 0 && now - r.waterCountedAt < 20) return r.waterLevels;
+		long sum = 0;
+		for (Node n : r.nodes) {
+			Layer l = n.layer;
+			for (int c = 0; c < 256; c++)
+				if (l.has(c) && l.comp[c] == n.comp) sum += Math.max(0, height(l, c) - l.bottom(c) * 8);
+		}
+		r.waterLevels = sum;
+		r.waterCountedAt = now;
+		return sum;
+	}
+
+	/** A reservoir by its id, or null. */
+	public Reservoir byId(long id) {
+		return reservoirs.get(id);
+	}
+
+	/** A surface block of a reservoir (debug: where to go to see it), or null. */
+	public static BlockPos somewhere(Reservoir r) {
+		return anyColumn(r);
+	}
+
+	/** Seen from a column: its reservoir, where its top is, and which of its 4 sides (N, S, W, E bits) are a border. */
+	public interface ColumnVisitor {
+		void visit(Reservoir r, int x, int top, int z, int borders);
+	}
+
+	/**
+	 * Every surface column of the chunks cx0..cx1, cz0..cz1 (loaded or not), with its borders: a side is a border when
+	 * the column next to it is not of the same reservoir (debug display).
+	 */
+	public void columns(int cx0, int cz0, int cx1, int cz1, ColumnVisitor visitor) {
+		for (int cx = cx0; cx <= cx1; cx++)
+			for (int cz = cz0; cz <= cz1; cz++) {
+				Summary s = summaries.get(ChunkPos.pack(cx, cz));
+				if (s == null) continue;
+				for (Layer l : s.layers)
+					for (int c = 0; c < 256; c++) {
+						if (!l.has(c)) continue;
+						Reservoir r = l.nodes[l.comp[c]].res;
+						int x = (cx << 4) | (c & 15), z = (cz << 4) | (c >> 4);
+						int borders = 0;
+						for (int side = 0; side < 4; side++)
+							if (reservoirAt(x + DX[side], l.y, z + DZ[side]) != r) borders |= 1 << side;
+						visitor.visit(r, x, topY(l, c), z, borders);
+					}
+			}
 	}
 
 	private final Long2ObjectOpenHashMap<Summary> summaries = new Long2ObjectOpenHashMap<>();

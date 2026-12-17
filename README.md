@@ -41,6 +41,15 @@ Fonctionnement :
 - Rien n'est envoyé si la règle de jeu `reducedDebugInfo` est activée.
 - Les textes sont traduits (français et anglais) ; les noms des entrées dans F3+F6 restent ceux de Minecraft, qui ne les traduit pas.
 - `/ocwo debug` rappelle seulement où trouver ces informations.
+- Affichage dans le monde, par couches (opérateurs, ou propriétaire d'un monde solo) : `/ocwo debug <couche>` allume ou éteint une couche, `/ocwo debug all` et `/ocwo debug off` les allument ou les éteignent toutes, `/ocwo debug radius <8 à 128>` règle la distance (32 blocs par défaut). Les couches :
+  - `reservoirs` : une ligne de particules le long des limites de chaque réservoir, à la surface. Bleu foncé pour une mer à sa hauteur d'origine, bleu clair pour un lac fermé, violet pour un réservoir ouvert, rose pour une partie trop petite pour être gérée d'un seul tenant, turquoise pour une autre eau qui paie avec sa surface. Des points orange marquent le sol saturé. Une étiquette au-dessus de chaque réservoir donne son numéro, son type, s'il est ouvert ou fermé, sa surface, son volume total (eau de ses colonnes plus le stock, en blocs et en niveaux), son stock ou sa dette, son niveau et son nombre de chunks.
+  - `sources` : une colonne verte à chaque source de zone.
+  - `sealed` : des points marron sur les blocs colmatés (sur 24 blocs).
+  - `zones` : une ligne jaune le long des limites des zones de 4 × 4 chunks, des poteaux à leurs coins, et une étiquette avec la réserve (nappe), les nuages et les sources de la zone.
+  - `sponges` : des points rouges sur les éponges (sur 32 blocs).
+  - Le serveur n'envoie rien tant qu'aucune couche n'est allumée ; ensuite, une fois par seconde, il envoie ce qui est proche, au seul joueur qui l'a demandé. La ligne « OCWO affichage » de F3 (groupe réservoirs) donne le temps de calcul et la taille envoyée.
+  - Une nouvelle couche s'ajoute dans `DebugLayers` (un nom, un texte, ce qu'elle marque).
+- `/ocwo reservoirs list [page]` liste tous les réservoirs connus de la dimension, chargés ou non, les plus grands d'abord. Un clic sur une ligne lance `/ocwo reservoirs info <n°>`, qui donne le détail. Le lien `[Y aller]` lance `/ocwo reservoirs goto <n°>`, réservé aux opérateurs et au mode créatif ou spectateur.
 - `/ocwo moisture [x y z]` donne le détail de l'humidité d'un bloc dans le chat ; `/ocwo moisture set <x y z> <unités>` la règle pour un essai.
 
 ## Documents de conception

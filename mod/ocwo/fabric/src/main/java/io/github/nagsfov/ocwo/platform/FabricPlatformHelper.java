@@ -156,7 +156,7 @@ public class FabricPlatformHelper implements IPlatformHelper {
 		net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay()
 				.register(io.github.nagsfov.ocwo.debug.DebugPayload.TYPE, io.github.nagsfov.ocwo.debug.DebugPayload.STREAM_CODEC);
 		net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay()
-				.register(io.github.nagsfov.ocwo.debug.ReservoirViewPayload.TYPE, io.github.nagsfov.ocwo.debug.ReservoirViewPayload.STREAM_CODEC);
+				.register(io.github.nagsfov.ocwo.debug.DebugViewPayload.TYPE, io.github.nagsfov.ocwo.debug.DebugViewPayload.STREAM_CODEC);
 		net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay()
 				.register(io.github.nagsfov.ocwo.moisture.WetBlocksPayload.TYPE, io.github.nagsfov.ocwo.moisture.WetBlocksPayload.STREAM_CODEC);
 		net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.serverboundPlay()
@@ -182,8 +182,8 @@ public class FabricPlatformHelper implements IPlatformHelper {
 	}
 
 	@Override
-	public void sendReservoirView(net.minecraft.server.level.ServerPlayer player, io.github.nagsfov.ocwo.debug.ReservoirViewPayload payload) {
-		if (net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, io.github.nagsfov.ocwo.debug.ReservoirViewPayload.TYPE)) {
+	public void sendDebugView(net.minecraft.server.level.ServerPlayer player, io.github.nagsfov.ocwo.debug.DebugViewPayload payload) {
+		if (net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, io.github.nagsfov.ocwo.debug.DebugViewPayload.TYPE)) {
 			net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
 		}
 	}

@@ -104,26 +104,38 @@ public class CheckDebugGameTests {
 				var cluster = moisture.inspectCluster(gravel);
 				if (cluster == null || cluster.blocks() != 1 || cluster.outlet() == null)
 					h.fail("saturated gravel: cluster of 1 block with an outlet expected: " + cluster);
-				// the display, around the player
+				// the display (reservoirs layer), around the player
+				OcwoDebug.setLayers(player, io.github.nagsfov.ocwo.debug.DebugLayers.RESERVOIRS.bit());
+				if (!OcwoDebug.isViewing(player)) h.fail("display not turned on");
 				var view = OcwoDebug.view(level, player);
-				// (other tests of the batch may have water nearby: the lake's 16 surface blocks must be there)
-				java.util.Set<Long> shown = new java.util.HashSet<>();
-				for (long c : view.surface()) shown.add(c);
+				// (other tests of the batch may have water nearby: the lake's 12 border blocks must be there, with their sides)
+				java.util.Map<Long, Integer> edges = new java.util.HashMap<>();
+				for (int i = 0; i < view.marks().length; i++)
+					if (io.github.nagsfov.ocwo.debug.DebugViewPayload.kind(view.styles()[i]) == io.github.nagsfov.ocwo.debug.DebugViewPayload.EDGE)
+						edges.merge(view.marks()[i], io.github.nagsfov.ocwo.debug.DebugViewPayload.sides(view.styles()[i]), (a, b) -> a | b);
 				for (int x = 1; x <= 4; x++)
-					for (int z = 1; z <= 4; z++)
-						if (!shown.contains(h.absolutePos(new BlockPos(x, 3, z)).asLong()))
-							h.fail("display: surface block of the lake missing at " + x + " 3 " + z + " (" + view.surface().length + " shown)");
-				boolean hasGravel = false;
-				for (long c : view.saturated()) hasGravel |= c == gravel.asLong();
+					for (int z = 1; z <= 4; z++) {
+						int expected = (z == 1 ? 1 : 0) | (z == 4 ? 2 : 0) | (x == 1 ? 4 : 0) | (x == 4 ? 8 : 0);
+						Integer got = edges.get(h.absolutePos(new BlockPos(x, 3, z)).asLong());
+						if ((got == null ? 0 : got) != expected)
+							h.fail("display: border of the lake at " + x + " 3 " + z + ": " + got + " instead of " + expected + " (" + view.marks().length + " marks)");
+					}
+				boolean hasGravel = view.marksOf(io.github.nagsfov.ocwo.debug.DebugViewPayload.DOT, io.github.nagsfov.ocwo.debug.DebugLayers.SATURATED).contains(gravel.asLong());
 				if (!hasGravel) h.fail("display: the saturated gravel is missing");
+				if (view.labels().isEmpty()) h.fail("display: no label");
+				// the sponges layer: a sponge nearby
+				h.setBlock(new BlockPos(9, 2, 2), Blocks.SPONGE);
+				OcwoDebug.setLayers(player, io.github.nagsfov.ocwo.debug.DebugLayers.SPONGES.bit());
+				var sponges = OcwoDebug.view(level, player);
+				if (!sponges.marksOf(io.github.nagsfov.ocwo.debug.DebugViewPayload.BOX, io.github.nagsfov.ocwo.debug.DebugLayers.SPONGE).contains(h.absolutePos(new BlockPos(9, 2, 2)).asLong()))
+					h.fail("display: the sponge is missing");
+				for (long m : sponges.marks()) if (m == gravel.asLong()) h.fail("display: a layer turned off still shows");
 				ByteBuf buf = Unpooled.buffer();
-				io.github.nagsfov.ocwo.debug.ReservoirViewPayload.STREAM_CODEC.encode(buf, view);
-				if (!io.github.nagsfov.ocwo.debug.ReservoirViewPayload.STREAM_CODEC.decode(buf).sameAs(view)) h.fail("display packet changed on the way");
-				if (!OcwoDebug.setView(player, true) || !OcwoDebug.isViewing(player)) h.fail("display not turned on");
-				OcwoDebug.setView(player, false);
+				io.github.nagsfov.ocwo.debug.DebugViewPayload.STREAM_CODEC.encode(buf, view);
+				if (!io.github.nagsfov.ocwo.debug.DebugViewPayload.STREAM_CODEC.decode(buf).sameAs(view)) h.fail("display packet changed on the way");
+				OcwoDebug.setLayers(player, 0);
 				if (OcwoDebug.isViewing(player)) h.fail("display not turned off");
-				System.out.println("[OCWO-TEST] reservoir lines: " + lines + "; display: " + view.surface().length + " surface, "
-						+ view.saturated().length + " saturated, " + view.sources().length + " sources");
+				System.out.println("[OCWO-TEST] reservoir lines: " + lines + "; display: " + view.marks().length + " marks, " + view.labels().size() + " labels");
 			} finally {
 				OcwoDebug.onPlayerLeft(player.getUUID());
 			}

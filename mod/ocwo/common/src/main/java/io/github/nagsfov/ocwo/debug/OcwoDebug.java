@@ -48,20 +48,23 @@ import static io.github.nagsfov.ocwo.debug.DebugPayload.line;
  * Nothing is sent when the reducedDebugInfo game rule is on; the simulation and reservoirs groups are for operators
  * (and for the owner of a single player world).
  * <p>
- * {@code /ocwo debug reservoirs} (same players) turns on or off a display of the reservoirs in the world, around the
- * player: sent every {@link #VIEW_PERIOD} ticks to that player only, while it is on ({@link ReservoirViewPayload}).
+ * {@code /ocwo debug <layer>} (same players) turns on or off a layer of the display in the world, around the player
+ * ({@link DebugLayers}): sent every {@link #VIEW_PERIOD} ticks to that player only, while a layer is on
+ * ({@link DebugViewPayload}). {@code /ocwo reservoirs list|info|goto} (same players; goto: operators or creative
+ * mode) lists the reservoirs of the dimension, loaded or not.
  */
 public final class OcwoDebug {
 
 	private static final Map<UUID, Integer> SUBSCRIBED = new ConcurrentHashMap<>();
-	/** Players who turned on the display of the reservoirs in the world. */
-	private static final java.util.Set<UUID> VIEWERS = ConcurrentHashMap.newKeySet();
+	/** Players who turned on layers of the display in the world: their layers (bits) and radius. */
+	private static final Map<UUID, int[]> VIEWERS = new ConcurrentHashMap<>();
+	/** Display: default radius (blocks around the player), and its limits. */
+	public static final int VIEW_RADIUS = 32, VIEW_MIN_RADIUS = 8, VIEW_MAX_RADIUS = 128;
+	/** Display: time spent building the payloads of the last second, size of the last one (cost, F3 and tests). */
+	public static volatile long viewNanos, viewBytes;
+	private static final int RESERVOIRS_PER_PAGE = 10;
 	private static final int PERIOD = 10;
 	private static final int VIEW_PERIOD = 20;
-	/** Display: blocks around the player (reservoirs and sources), saturated ground nearer. */
-	private static final int VIEW_RADIUS = 32, VIEW_GROUND_RADIUS = 24;
-	/** Display: most positions sent (surface blocks, saturated ground). */
-	private static final int VIEW_MAX_SURFACE = 2048, VIEW_MAX_GROUND = 1024;
 	/** Reservoirs group: how far the water looked at can be. */
 	private static final double RESERVOIR_REACH = 32.0;
 	private static final double REACH = 6.0;
@@ -80,14 +83,29 @@ public final class OcwoDebug {
 	 * the pressure queue of the current dimension.
 	 */
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+		var debug = Commands.literal("debug");
+		for (DebugLayers layer : DebugLayers.values())
+			debug.then(Commands.literal(layer.id).executes(ctx -> toggleLayers(ctx.getSource(), layer.bit())));
 		dispatcher.register(Commands.literal("ocwo")
-				.then(Commands.literal("debug")
+				.then(debug
 						.executes(ctx -> {
 							ctx.getSource().sendSuccess(() -> Component.translatable("ocwo.debug.command"), false);
 							return 1;
 						})
-						.then(Commands.literal("reservoirs")
-								.executes(ctx -> toggleView(ctx.getSource()))))
+						.then(Commands.literal("all").executes(ctx -> toggleLayers(ctx.getSource(), DebugLayers.ALL)))
+						.then(Commands.literal("off").executes(ctx -> toggleLayers(ctx.getSource(), 0)))
+						.then(Commands.literal("radius").then(Commands.argument("blocks",
+										com.mojang.brigadier.arguments.IntegerArgumentType.integer(VIEW_MIN_RADIUS, VIEW_MAX_RADIUS))
+								.executes(ctx -> setRadius(ctx.getSource(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "blocks"))))))
+				.then(Commands.literal("reservoirs")
+						.then(Commands.literal("list")
+								.executes(ctx -> listReservoirs(ctx.getSource(), 1))
+								.then(Commands.argument("page", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1))
+										.executes(ctx -> listReservoirs(ctx.getSource(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "page")))))
+						.then(Commands.literal("info").then(Commands.argument("id", com.mojang.brigadier.arguments.LongArgumentType.longArg(0))
+								.executes(ctx -> reservoirInfo(ctx.getSource(), com.mojang.brigadier.arguments.LongArgumentType.getLong(ctx, "id")))))
+						.then(Commands.literal("goto").then(Commands.argument("id", com.mojang.brigadier.arguments.LongArgumentType.longArg(0))
+								.executes(ctx -> gotoReservoir(ctx.getSource(), com.mojang.brigadier.arguments.LongArgumentType.getLong(ctx, "id"))))))
 				.then(Commands.literal("water")
 						.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
 						.then(Commands.literal("rest").then(Commands.argument("radius", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 32))
@@ -160,34 +178,190 @@ public final class OcwoDebug {
 		refreshActive();
 	}
 
-	/** {@code /ocwo debug reservoirs}: turns the display of the reservoirs in the world on or off for this player. */
-	private static int toggleView(CommandSourceStack source) {
+	/** Who may use the display and the lists of reservoirs (else a message and null). */
+	private static ServerPlayer viewer(CommandSourceStack source) {
 		ServerPlayer player = source.getPlayer();
 		if (player == null) {
 			source.sendFailure(Component.translatable("ocwo.debug.view.players"));
-			return 0;
+			return null;
 		}
 		if (!mayUseSimulation(player)) {
 			source.sendFailure(Component.translatable("ocwo.debug.view.operators"));
-			return 0;
+			return null;
 		}
-		boolean on = setView(player, !VIEWERS.contains(player.getUUID()));
-		source.sendSuccess(() -> Component.translatable(on ? "ocwo.debug.view.on" : "ocwo.debug.view.off"), false);
-		return on ? 1 : 0;
+		return player;
 	}
 
-	/** Turns the display on or off (off: one empty packet clears it on the client). Returns the new state. */
-	public static boolean setView(ServerPlayer player, boolean on) {
-		if (on) {
-			VIEWERS.add(player.getUUID());
-		} else if (VIEWERS.remove(player.getUUID())) {
-			Services.PLATFORM.sendReservoirView(player, ReservoirViewPayload.EMPTY);
+	/**
+	 * {@code /ocwo debug <layer>}: turns these layers on (if one of them is off) or off (if all are on); 0 turns all
+	 * off.
+	 */
+	private static int toggleLayers(CommandSourceStack source, int bits) {
+		ServerPlayer player = viewer(source);
+		if (player == null) return 0;
+		int now = layers(player);
+		int next = bits == 0 ? 0 : (now & bits) == bits ? now & ~bits : now | bits;
+		setLayers(player, next);
+		List<String> names = new ArrayList<>();
+		for (DebugLayers l : DebugLayers.values()) if ((next & l.bit()) != 0) names.add(l.id);
+		if (next == 0) source.sendSuccess(() -> Component.translatable("ocwo.debug.view.off"), false);
+		else source.sendSuccess(() -> Component.translatable("ocwo.debug.view.on", String.join(", ", names), radius(player)), false);
+		for (DebugLayers l : DebugLayers.values())
+			if ((bits & l.bit()) != 0 && (next & l.bit()) != 0)
+				source.sendSuccess(() -> Component.translatable("ocwo.debug.layer." + l.id), false);
+		return Integer.bitCount(next);
+	}
+
+	/** {@code /ocwo debug radius <blocks>}. */
+	private static int setRadius(CommandSourceStack source, int blocks) {
+		ServerPlayer player = viewer(source);
+		if (player == null) return 0;
+		VIEWERS.compute(player.getUUID(), (k, v) -> new int[]{v == null ? 0 : v[0], blocks});
+		source.sendSuccess(() -> Component.translatable("ocwo.debug.view.radius", blocks), false);
+		return blocks;
+	}
+
+	/** Turns these layers on for a player (0: off; one empty packet then clears the display on the client). */
+	public static void setLayers(ServerPlayer player, int layers) {
+		int r = radius(player);
+		if (layers != 0) {
+			VIEWERS.put(player.getUUID(), new int[]{layers, r});
+		} else {
+			int[] v = VIEWERS.get(player.getUUID());
+			if (v == null) return;
+			if (v[1] == VIEW_RADIUS) VIEWERS.remove(player.getUUID());
+			else v[0] = 0;
+			Services.PLATFORM.sendDebugView(player, DebugViewPayload.EMPTY);
 		}
-		return on;
+	}
+
+	/** The layers a player shows (bits of {@link DebugLayers#bit()}). */
+	public static int layers(ServerPlayer player) {
+		int[] v = VIEWERS.get(player.getUUID());
+		return v == null ? 0 : v[0];
+	}
+
+	public static int radius(ServerPlayer player) {
+		int[] v = VIEWERS.get(player.getUUID());
+		return v == null ? VIEW_RADIUS : v[1];
 	}
 
 	public static boolean isViewing(ServerPlayer player) {
-		return VIEWERS.contains(player.getUUID());
+		return layers(player) != 0;
+	}
+
+	/** What a player's display shows now (public for the tests). */
+	public static DebugViewPayload view(ServerLevel level, ServerPlayer player) {
+		return DebugLayers.build(level, player.blockPosition(), layers(player), radius(player));
+	}
+
+	// ------------------------------------------------------------------ list of the reservoirs
+
+	/** {@code /ocwo reservoirs list [page]}: the reservoirs of the dimension, largest first, loaded or not. */
+	private static int listReservoirs(CommandSourceStack source, int page) {
+		ServerPlayer player = viewer(source);
+		if (player == null) return 0;
+		ServerLevel level = source.getLevel();
+		var index = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.get(level);
+		List<io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.Reservoir> all = new ArrayList<>(index.all());
+		all.sort((a, b) -> b.surface() != a.surface() ? Integer.compare(b.surface(), a.surface()) : Long.compare(a.id(), b.id()));
+		int min = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.minSurface(level);
+		long large = all.stream().filter(r -> r.surface() >= min).count();
+		int pages = Math.max(1, (all.size() + RESERVOIRS_PER_PAGE - 1) / RESERVOIRS_PER_PAGE);
+		int p = Math.min(page, pages);
+		source.sendSuccess(() -> Component.translatable("ocwo.reservoirs.list.head", all.size(), large, min, p, pages), false);
+		BlockPos at = player.blockPosition();
+		for (int i = (p - 1) * RESERVOIRS_PER_PAGE; i < Math.min(all.size(), p * RESERVOIRS_PER_PAGE); i++) {
+			var r = all.get(i);
+			var kind = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.kind(level, r);
+			long volume = Math.max(0, index.waterLevels(level, r) + r.stock() / io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.U);
+			BlockPos where = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.somewhere(r);
+			Component far = where == null ? Component.literal("?") : distance(at, where);
+			Component line = Component.translatable("ocwo.reservoirs.list.line", r.id(), Component.translatable(kind.key()),
+							Component.translatable(r.closed() ? "ocwo.debug.res.large.closed" : "ocwo.debug.res.large.open"),
+							DebugLayers.thousands(r.surface()), DebugLayers.thousands(volume / 8), DebugLayers.thousands(volume),
+							String.format(Locale.ROOT, "%+.1f", r.stock() / (double) io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.U),
+							r.chunks(), far)
+					.withStyle(st -> st.withColor(DebugLayers.colour(kind))
+							.withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/ocwo reservoirs info " + r.id()))
+							.withHoverEvent(new net.minecraft.network.chat.HoverEvent.ShowText(Component.translatable("ocwo.reservoirs.list.hover"))));
+			source.sendSuccess(() -> line, false);
+		}
+		if (p < pages) {
+			Component next = Component.translatable("ocwo.reservoirs.list.next", p + 1).withStyle(st -> st.withUnderlined(true)
+					.withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/ocwo reservoirs list " + (p + 1))));
+			source.sendSuccess(() -> next, false);
+		}
+		return all.size();
+	}
+
+	/** Distance and direction (N, NE...) from a to b, in blocks. */
+	private static Component distance(BlockPos a, BlockPos b) {
+		int dx = b.getX() - a.getX(), dz = b.getZ() - a.getZ();
+		long d = Math.round(Math.sqrt((double) dx * dx + (double) dz * dz));
+		if (d < 2) return Component.literal("0");
+		String[] dirs = {"s", "sw", "w", "nw", "n", "ne", "e", "se"};
+		int i = (int) Math.floorMod(Math.round(Math.atan2(-dx, dz) / (Math.PI / 4)), 8);
+		return Component.translatable("ocwo.reservoirs.distance", d, Component.translatable("ocwo.dir." + dirs[i]));
+	}
+
+	/** {@code /ocwo reservoirs info <id>}. */
+	private static int reservoirInfo(CommandSourceStack source, long id) {
+		ServerPlayer player = viewer(source);
+		if (player == null) return 0;
+		ServerLevel level = source.getLevel();
+		var r = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.get(level).byId(id);
+		if (r == null) {
+			source.sendFailure(Component.translatable("ocwo.reservoirs.unknown", id));
+			return 0;
+		}
+		for (String l : DebugLayers.describe(level, r)) {
+			Component c = translated(l);
+			source.sendSuccess(() -> c, false);
+		}
+		BlockPos where = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.somewhere(r);
+		if (where != null) {
+			var line = Component.translatable("ocwo.reservoirs.info.where", where.toShortString(), distance(player.blockPosition(), where), r.y0());
+			if (mayTeleport(player)) line.append(" ").append(Component.translatable("ocwo.reservoirs.info.goto").withStyle(st -> st.withUnderlined(true)
+					.withColor(0x55FF55).withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/ocwo reservoirs goto " + id))));
+			source.sendSuccess(() -> line, false);
+		}
+		return 1;
+	}
+
+	/** {@code /ocwo reservoirs goto <id>}: to a surface block of the reservoir (operators or creative mode). */
+	private static int gotoReservoir(CommandSourceStack source, long id) {
+		ServerPlayer player = viewer(source);
+		if (player == null) return 0;
+		if (!mayTeleport(player)) {
+			source.sendFailure(Component.translatable("ocwo.reservoirs.goto.denied"));
+			return 0;
+		}
+		ServerLevel level = source.getLevel();
+		var r = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.get(level).byId(id);
+		BlockPos where = r == null ? null : io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.somewhere(r);
+		if (where == null) {
+			source.sendFailure(Component.translatable("ocwo.reservoirs.unknown", id));
+			return 0;
+		}
+		player.teleportTo(level, where.getX() + 0.5, where.getY() + 3, where.getZ() + 0.5, java.util.Set.of(), player.getYRot(), player.getXRot(), true);
+		source.sendSuccess(() -> Component.translatable("ocwo.reservoirs.goto.done", id, where.toShortString()), false);
+		return 1;
+	}
+
+	/** Operators (permission to cheat), or players in creative or spectator mode. */
+	private static boolean mayTeleport(ServerPlayer player) {
+		if (player.isCreative() || player.isSpectator()) return true;
+		return Commands.hasPermission(Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack());
+	}
+
+	/** A line encoded like the F3 lines, as a chat component (translated by the client). */
+	private static Component translated(String encoded) {
+		String[] parts = encoded.split(String.valueOf(DebugPayload.SEP), -1);
+		Object[] args = new Object[parts.length - 1];
+		for (int i = 1; i < parts.length; i++)
+			args[i - 1] = parts[i].startsWith(DebugPayload.KEY) ? Component.translatable(parts[i].substring(DebugPayload.KEY.length())) : parts[i];
+		return Component.translatable(parts[0], args);
 	}
 
 	private static void refreshActive() {
@@ -211,12 +385,19 @@ public final class OcwoDebug {
 	public static void tick(ServerLevel level) {
 		if (!VIEWERS.isEmpty() && level.getGameTime() % VIEW_PERIOD == 0) {
 			for (ServerPlayer player : level.players()) {
-				if (!VIEWERS.contains(player.getUUID())) continue;
+				if (!isViewing(player)) continue;
 				if (!mayUseSimulation(player)) {
-					setView(player, false); // no longer an operator
+					setLayers(player, 0); // no longer an operator
 					continue;
 				}
-				Services.PLATFORM.sendReservoirView(player, view(level, player));
+				long t0 = System.nanoTime();
+				DebugViewPayload view = view(level, player);
+				viewNanos = System.nanoTime() - t0;
+				var buf = io.netty.buffer.Unpooled.buffer();
+				DebugViewPayload.STREAM_CODEC.encode(buf, view);
+				viewBytes = buf.readableBytes();
+				buf.release();
+				Services.PLATFORM.sendDebugView(player, view);
 			}
 		}
 		if (SUBSCRIBED.isEmpty() || level.getGameTime() % PERIOD != 0) return;
@@ -435,58 +616,6 @@ public final class OcwoDebug {
 					cluster.outlet() == null ? key("ocwo.debug.res.no_outlet") : cluster.outlet().toShortString()));
 		}
 		out.add(line(isViewing(player) ? "ocwo.debug.res.view.on" : "ocwo.debug.res.view.off"));
-	}
-
-	/**
-	 * The display of the reservoirs around a player (public for the tests): surface blocks of the abstract reservoirs
-	 * whose surface is within {@link #VIEW_RADIUS} blocks (looked for every 8 blocks, and under the player), zone
-	 * sources within that distance, saturated simulated ground within {@link #VIEW_GROUND_RADIUS} blocks.
-	 */
-	public static ReservoirViewPayload view(ServerLevel level, ServerPlayer player) {
-		BlockPos at = player.blockPosition();
-		it.unimi.dsi.fastutil.longs.LongOpenHashSet surface = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-		it.unimi.dsi.fastutil.longs.LongArrayList cells = new it.unimi.dsi.fastutil.longs.LongArrayList();
-		List<BlockPos> starts = new ArrayList<>();
-		if (!level.getFluidState(at).isEmpty()) starts.add(at);
-		for (int dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx += 8)
-			for (int dz = -VIEW_RADIUS; dz <= VIEW_RADIUS; dz += 8) {
-				// the first water going down the column, from above the player (caves and covered water included)
-				BlockPos.MutableBlockPos m = at.mutable().move(dx, VIEW_RADIUS / 2, dz);
-				if (!level.isLoaded(m)) continue;
-				for (int i = 0; i <= VIEW_RADIUS * 3 / 2; i++, m.move(net.minecraft.core.Direction.DOWN)) {
-					if (!level.getFluidState(m).isEmpty()) {
-						starts.add(m.immutable());
-						break;
-					}
-				}
-			}
-		for (BlockPos s : starts) {
-			if (cells.size() >= VIEW_MAX_SURFACE) break;
-			if (surface.contains(s.asLong())) continue;
-			FluidState fs = level.getFluidState(s);
-			var in = io.github.nagsfov.ocwo.fluids.WaterReservoirs.inspect(level, s, fs.getType(), VIEW_MAX_SURFACE);
-			if (in.kind() != io.github.nagsfov.ocwo.fluids.WaterReservoirs.Kind.RESERVOIR) continue;
-			for (long c : in.cells()) {
-				if (!surface.add(c)) continue;
-				BlockPos p = BlockPos.of(c);
-				if (Math.abs(p.getX() - at.getX()) > VIEW_RADIUS || Math.abs(p.getZ() - at.getZ()) > VIEW_RADIUS) continue;
-				if (cells.size() < VIEW_MAX_SURFACE) cells.add(c);
-			}
-		}
-		// zone sources nearby (the zones of the corners of the area)
-		var ledger = io.github.nagsfov.ocwo.fluids.WaterReserves.get(level);
-		it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet zones = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
-		for (int dx : new int[]{-VIEW_RADIUS, VIEW_RADIUS})
-			for (int dz : new int[]{-VIEW_RADIUS, VIEW_RADIUS}) zones.add(io.github.nagsfov.ocwo.fluids.WaterReserves.zone(at.offset(dx, 0, dz)));
-		it.unimi.dsi.fastutil.longs.LongArrayList sources = new it.unimi.dsi.fastutil.longs.LongArrayList();
-		for (long z : zones) {
-			var list = ledger.sourcesOf(z);
-			for (int i = 0; i < list.size(); i++) {
-				BlockPos p = BlockPos.of(list.getLong(i));
-				if (Math.abs(p.getX() - at.getX()) <= VIEW_RADIUS && Math.abs(p.getZ() - at.getZ()) <= VIEW_RADIUS) sources.add(list.getLong(i));
-			}
-		}
-		long[] ground = CustomFluidTicks.get(level).moisture().saturatedAround(at, VIEW_GROUND_RADIUS, VIEW_MAX_GROUND);
-		return new ReservoirViewPayload(cells.toLongArray(), sources.toLongArray(), ground);
+		if (isViewing(player)) out.add(line("ocwo.debug.res.view.cost", String.format(Locale.ROOT, "%.2f", viewNanos / 1e6), viewBytes / 1024));
 	}
 }

@@ -724,10 +724,12 @@ public class CheckWaterCycleGameTests {
 			long ev = SurfaceReservoirs.seaEvaporated - ev0[0];
 			var p = res(h, at[0].getX(), 2, at[0].getZ());
 			System.out.println("[OCWO-TEST] sea evaporation: " + ev + " units up in 5 seconds from " + (p == null ? 0 : p.surface()) + " surface blocks, stock " + stock[0]);
+			// (read before the box is cleared: the clearing makes the chunk known again, which closes the sea)
+			String moved = p == null ? "no reservoir" : p.levelOffset() != 0 ? "level " + p.levelOffset() + ", closed " + p.closed() : null;
 			clearBox(h, X1, Y1, Z1, sea);
 			if (now != start[0]) h.fail("water not conserved (units): " + start[0] + " -> " + now);
 			if (ev <= 0 && !level.isRaining()) h.fail("the surplus of the sea did not go up");
-			if (p == null || p.levelOffset() != 0) h.fail("an open sea does not move: " + (p == null ? "no reservoir" : "level " + p.levelOffset() + ", closed " + p.closed()));
+			if (moved != null) h.fail("an open sea does not move: " + moved);
 			h.succeed();
 		});
 	}
@@ -867,4 +869,103 @@ public class CheckWaterCycleGameTests {
 		});
 	}
 // end
+
+	// ------------------------------------------------------------------ debug display of the reservoirs
+
+	/**
+	 * Debug display (Valentin, 17/12/2026): a trough of 20 x 4 blocks of water 1 deep, at the sea level, is a sea of 80
+	 * blocks of surface. Its label gives its volume (water of its columns plus stock) in blocks and levels, its stock
+	 * or its debt; the reservoirs layer draws a line along its 44 border columns (the right sides only), with the colour
+	 * of a sea; the payload survives encoding. The commands of the display and of the lists parse.
+	 */
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 40, padding = 128)
+	public void reservoirsDisplayAndList(GameTestHelper h) {
+		final int L = 20;
+		ServerLevel level = h.getLevel();
+		var sea = seaAt(h, 3, L + 1, 5);
+		trough(h, L);
+		h.runAfterDelay(5, () -> {
+			try {
+				var index = SurfaceReservoirs.get(level);
+				rescan(h, 0, 0, L + 1, 5);
+				var r = res(h, 1, 2, 1);
+				if (r == null || r.surface() != L * 4) throw new IllegalStateException("the trough is not one reservoir of " + L * 4 + ": " + r);
+				if (SurfaceReservoirs.kind(level, r) != SurfaceReservoirs.Kind.SEA) throw new IllegalStateException("kind " + SurfaceReservoirs.kind(level, r));
+				final int U = SurfaceReservoirs.U;
+				long before = r.stock();
+				index.addStock(level, h.absolutePos(new BlockPos(1, 2, 1)), 16L * U - before);
+				var lines = io.github.nagsfov.ocwo.debug.DebugLayers.describe(level, r);
+				String sep = String.valueOf(io.github.nagsfov.ocwo.debug.DebugPayload.SEP);
+				// water: 80 columns of 8 levels = 640 levels, plus 16 of stock = 656 levels = 82 blocks
+				if (!lines.contains("ocwo.debug.view.res.volume" + sep + "82" + sep + "656")) throw new IllegalStateException("volume: " + lines);
+				if (!lines.contains("ocwo.debug.view.res.stock" + sep + "16.0")) throw new IllegalStateException("stock: " + lines);
+				if (!lines.contains("ocwo.debug.view.res.surface" + sep + "80")) throw new IllegalStateException("surface: " + lines);
+				index.addStock(level, h.absolutePos(new BlockPos(1, 2, 1)), -24L * U);
+				lines = io.github.nagsfov.ocwo.debug.DebugLayers.describe(level, r);
+				if (!lines.contains("ocwo.debug.view.res.debt" + sep + "8.0")) throw new IllegalStateException("debt: " + lines);
+				index.addStock(level, h.absolutePos(new BlockPos(1, 2, 1)), before + 8L * U);
+				// the layer, from the middle of the trough
+				BlockPos mid = h.absolutePos(new BlockPos(L / 2, 4, 2));
+				int bit = io.github.nagsfov.ocwo.debug.DebugLayers.RESERVOIRS.bit();
+				long t0 = System.nanoTime();
+				var view = io.github.nagsfov.ocwo.debug.DebugLayers.build(level, mid, bit, 32);
+				long nanos = System.nanoTime() - t0;
+				java.util.Map<Long, Integer> edges = new java.util.HashMap<>();
+				for (int i = 0; i < view.marks().length; i++) {
+					int st = view.styles()[i];
+					if (io.github.nagsfov.ocwo.debug.DebugViewPayload.kind(st) == io.github.nagsfov.ocwo.debug.DebugViewPayload.EDGE
+							&& io.github.nagsfov.ocwo.debug.DebugViewPayload.rgb(st) == io.github.nagsfov.ocwo.debug.DebugLayers.SEA)
+						edges.put(view.marks()[i], io.github.nagsfov.ocwo.debug.DebugViewPayload.sides(st));
+				}
+				for (int x = 1; x <= L; x++)
+					for (int z = 1; z <= 4; z++) {
+						int expected = (z == 1 ? 1 : 0) | (z == 4 ? 2 : 0) | (x == 1 ? 4 : 0) | (x == L ? 8 : 0);
+						// (the absolute directions: the test structure is not rotated)
+						Integer got = edges.get(h.absolutePos(new BlockPos(x, 2, z)).asLong());
+						if ((got == null ? 0 : got) != expected) throw new IllegalStateException("border of " + x + " 2 " + z + ": " + got + " instead of " + expected);
+					}
+				if (edges.size() != 2 * L + 2 * 4 - 4) throw new IllegalStateException(edges.size() + " border marks instead of " + (2 * L + 4));
+				boolean labelled = false;
+				for (var l : view.labels()) labelled |= l.lines().get(0).equals("ocwo.debug.view.res.title" + sep + r.id() + sep + "#ocwo.debug.kind.sea");
+				if (!labelled) throw new IllegalStateException("no label for the sea: " + view.labels());
+				var buf = io.netty.buffer.Unpooled.buffer();
+				io.github.nagsfov.ocwo.debug.DebugViewPayload.STREAM_CODEC.encode(buf, view);
+				int bytes = buf.readableBytes();
+				if (!io.github.nagsfov.ocwo.debug.DebugViewPayload.STREAM_CODEC.decode(buf).sameAs(view)) throw new IllegalStateException("payload changed on the way");
+				// every layer, larger radius (the cost)
+				// (best of 5: the first ones also load and compile the code)
+				var all = view;
+				long allNanos = Long.MAX_VALUE;
+				for (int k = 0; k < 5; k++) {
+					t0 = System.nanoTime();
+					io.github.nagsfov.ocwo.debug.DebugLayers.build(level, mid, bit, 32);
+					nanos = Math.min(nanos, System.nanoTime() - t0);
+					t0 = System.nanoTime();
+					all = io.github.nagsfov.ocwo.debug.DebugLayers.build(level, mid, io.github.nagsfov.ocwo.debug.DebugLayers.ALL, 96);
+					allNanos = Math.min(allNanos, System.nanoTime() - t0);
+				}
+				boolean zoneLabel = false;
+				for (var l : all.labels()) zoneLabel |= l.lines().get(0).startsWith("ocwo.debug.view.zone.title");
+				if (!zoneLabel) throw new IllegalStateException("no zone label");
+				// the commands parse
+				var dispatcher = level.getServer().getCommands().getDispatcher();
+				var source = level.getServer().createCommandSourceStack();
+				for (String c : new String[]{"ocwo debug reservoirs", "ocwo debug zones", "ocwo debug sealed", "ocwo debug sources", "ocwo debug sponges",
+						"ocwo debug all", "ocwo debug off", "ocwo debug radius 64", "ocwo reservoirs list", "ocwo reservoirs list 2",
+						"ocwo reservoirs info " + r.id(), "ocwo reservoirs goto " + r.id()}) {
+					var parse = dispatcher.parse(c, source);
+					if (parse.getReader().canRead() || !parse.getExceptions().isEmpty()) throw new IllegalStateException("command does not parse: " + c);
+				}
+				System.out.println("[OCWO-TEST] display: reservoirs r32 " + view.marks().length + " marks, " + view.labels().size() + " labels, "
+						+ bytes + " bytes, " + String.format(java.util.Locale.ROOT, "%.2f", nanos / 1e6) + " ms; all layers r96 " + all.marks().length + " marks, "
+						+ all.labels().size() + " labels, " + String.format(java.util.Locale.ROOT, "%.2f", allNanos / 1e6) + " ms");
+			} catch (IllegalStateException e) {
+				clearTrough(h, L, sea);
+				h.fail(e.getMessage());
+				return;
+			}
+			clearTrough(h, L, sea);
+			h.succeed();
+		});
+	}
 }
