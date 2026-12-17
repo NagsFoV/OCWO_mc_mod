@@ -68,6 +68,8 @@ public final class SurfaceReservoirs extends SavedData {
 		final long[] mask = new long[4];
 		/** Level offset applied to each column (relative to its generated surface), or null: all 0. */
 		int[] applied;
+		/** Lowest block of water of each column (its bottom when the chunk was summarized), or null: its surface. */
+		short[] bottom;
 		/** Steps already charged to the stock for a column while its chunk was not loaded, or null. */
 		int[] prepaid;
 		/** Part (component) of each column, -1 if not a surface column (transient). */
@@ -98,6 +100,19 @@ public final class SurfaceReservoirs extends SavedData {
 
 		int applied(int c) {
 			return applied == null ? 0 : applied[c];
+		}
+
+		int bottom(int c) {
+			return bottom == null ? y : bottom[c];
+		}
+
+		void setBottom(int c, int b) {
+			if (bottom == null) {
+				if (b == y) return;
+				bottom = new short[256];
+				java.util.Arrays.fill(bottom, (short) y);
+			}
+			bottom[c] = (short) b;
 		}
 	}
 
@@ -269,7 +284,11 @@ public final class SurfaceReservoirs extends SavedData {
 					for (int x = 0; x < 16; x++) {
 						int min = WaterCycle.seaLevel(level, x0 + x, z0 + z) - 1;
 						for (int y = Math.max(sy, min); y < sy + 16; y++)
-							if (surfaceCell(c, x0 + x, y, z0 + z)) addColumn(s, y, (z << 4) | x);
+							if (surfaceCell(c, x0 + x, y, z0 + z)) {
+								int b = y;
+								while (b > y - 255 && c.getFluidState(x0 + x, b - 1, z0 + z).getType().isSame(Fluids.WATER)) b--;
+								addColumn(s, y, (z << 4) | x, b);
+							}
 					}
 			}
 		} else {
@@ -279,7 +298,7 @@ public final class SurfaceReservoirs extends SavedData {
 					int y = c.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
 					int min = (overrides ? WaterCycle.seaLevel(level, x0 + x, z0 + z) : sea) - 1;
 					if (y < min || !surfaceCell(c, x0 + x, y, z0 + z)) continue;
-					addColumn(s, y, (z << 4) | x);
+					addColumn(s, y, (z << 4) | x, Math.max(y - 255, Math.min(y, c.getHeight(Heightmap.Types.OCEAN_FLOOR, x, z) + 1)));
 				}
 		}
 		if (!s.layers.isEmpty()) {
@@ -291,13 +310,14 @@ public final class SurfaceReservoirs extends SavedData {
 		return s;
 	}
 
-	private static void addColumn(Summary s, int y, int c) {
+	private static void addColumn(Summary s, int y, int c, int bottom) {
 		Layer l = s.layer(y);
 		if (l == null) {
 			l = new Layer(y);
 			s.layers.add(l);
 		}
 		l.set(c, true);
+		l.setBottom(c, bottom);
 	}
 
 	/**
@@ -308,6 +328,7 @@ public final class SurfaceReservoirs extends SavedData {
 		if (!enabled(level)) return;
 		SurfaceReservoirs r = get(level);
 		ChunkPos cp = c.getPos();
+		if (!r.keptUnknown.isEmpty() && r.keptUnknown.contains(cp.pack())) return;
 		if (!r.isKnown(cp.x(), cp.z())) {
 			long t0 = System.nanoTime();
 			r.add(level, r.summarize(level, c, false));
@@ -439,7 +460,10 @@ public final class SurfaceReservoirs extends SavedData {
 	private Reservoir union(ServerLevel level, Reservoir a, Reservoir b) {
 		if (a == b) return a;
 		Reservoir big = a.nodes.size() >= b.nodes.size() ? a : b, small = big == a ? b : a;
-		if (small.surface > big.surface) big.lv = small.lv; // the level of the larger surface
+		// the level of the larger surface; the other part's columns follow it, paid out of the stock
+		int lv = small.surface > big.surface ? small.lv : big.lv;
+		big.stock -= (long) (lv - big.lv) * big.surface * U + (long) (lv - small.lv) * small.surface * U;
+		big.lv = lv;
 		for (Node n : small.nodes) {
 			n.res = big;
 			big.nodes.add(n);
@@ -449,20 +473,41 @@ public final class SurfaceReservoirs extends SavedData {
 		big.stock += small.stock;
 		big.evaporating += small.evaporating;
 		reservoirs.remove(small.id);
-		onMerged(level, big);
+		touchedReservoirs.add(big.id);
+		needSync.add(big.id);
 		return big;
 	}
 
-	/** Rule 3: a reservoir just closed. */
+	/**
+	 * Rule 3: a reservoir just closed (the last chunk it crossed into is known now). Its stock is spread over its
+	 * surface: whole levels up or down; what is left of a surplus goes to the clouds.
+	 */
 	void onClosed(ServerLevel level, Reservoir r) {
+		if (r.surface < minSurface(level) || r.surface == 0) return;
+		long perLevel = (long) r.surface * U;
+		long levels = r.stock / perLevel;
+		if (levels != 0) {
+			r.stock -= levels * perLevel;
+			r.lv += (int) levels;
+			needSync.add(r.id);
+		}
+		if (r.stock > 0) {
+			BlockPos at = anyColumn(r);
+			if (at != null) {
+				io.github.nagsfov.ocwo.fluids.WaterReserves.toClouds(level, at, r.stock);
+				closingToClouds += r.stock;
+				r.stock = 0;
+			}
+		}
+		setDirty();
 	}
 
-	/** Rule 5: reservoirs joined. */
-	void onMerged(ServerLevel level, Reservoir r) {
-	}
+	/** Diagnostics and tests: units sent to the clouds when a reservoir closed, or by the sea (since the server started). */
+	public static long closingToClouds, seaEvaporated;
 
-	/** A known chunk is loaded again. */
+	/** A known chunk is loaded again: its columns catch up with the level of their reservoir (next tick). */
 	void onLoaded(ServerLevel level, LevelChunk c) {
+		if (summaries.containsKey(c.getPos().pack())) loadedChunks.add(c.getPos().pack());
 	}
 
 	// ------------------------------------------------------------------ queries
@@ -534,6 +579,7 @@ public final class SurfaceReservoirs extends SavedData {
 			for (int cz = cz0; cz <= cz1; cz++) {
 				LevelChunk c = level.getChunk(cx, cz);
 				if (c == null) continue;
+				keptUnknown.remove(ChunkPos.pack(cx, cz));
 				if (isKnown(cx, cz)) replace(level, c.getPos().pack(), summarize(level, c, true));
 				else add(level, summarize(level, c, true));
 			}
@@ -545,6 +591,7 @@ public final class SurfaceReservoirs extends SavedData {
 			for (int cz = cz0; cz <= cz1; cz++) {
 				replace(level, ChunkPos.pack(cx, cz), null);
 				setKnown(cx, cz, false);
+				keptUnknown.add(ChunkPos.pack(cx, cz));
 			}
 		rebuildOpen();
 	}
@@ -561,6 +608,7 @@ public final class SurfaceReservoirs extends SavedData {
 				Layer nl = s.layer(l.y);
 				if (nl == null || l.applied == null) continue;
 				nl.applied = l.applied.clone();
+				if (l.bottom != null && nl.bottom == null) nl.bottom = l.bottom.clone();
 			}
 		}
 		boolean wasKnown = isKnown(ChunkPos.getX(chunk), ChunkPos.getZ(chunk));
@@ -589,6 +637,8 @@ public final class SurfaceReservoirs extends SavedData {
 	 */
 	void repartition(ServerLevel level, Set<Reservoir> touched, Set<Node> removed, List<Node> fresh) {
 		List<Node> all = new ArrayList<>();
+		BlockPos fallback = null;
+		for (Reservoir r : touched) if (fallback == null) fallback = anyColumn(r);
 		long pool = 0;
 		double evaporating = 0;
 		it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<Node> oldLevel = new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>();
@@ -597,6 +647,7 @@ public final class SurfaceReservoirs extends SavedData {
 			pool += r.stock;
 			evaporating += r.evaporating;
 			for (Node n : r.nodes) {
+				pool += pending(n, r.lv) * U; // levels paid but not yet in the column: back to the pool
 				oldLevel.put(n, r.lv);
 				oldSurface.put(n, r.surface);
 				if (!removed.contains(n)) all.add(n);
@@ -624,7 +675,20 @@ public final class SurfaceReservoirs extends SavedData {
 			}
 			made.add(r);
 		}
-		share(level, made, pool, evaporating);
+		share(level, made, pool, evaporating, fallback);
+		for (Reservoir r : made) {
+			for (Node n : r.nodes) r.stock -= pending(n, r.lv) * U; // the columns follow its level
+			touchedReservoirs.add(r.id);
+			needSync.add(r.id);
+		}
+	}
+
+	/** Levels a part still has to go up (down if negative) to reach the level lv. */
+	static long pending(Node n, int lv) {
+		long p = 0;
+		Layer l = n.layer;
+		for (int c = 0; c < 256; c++) if (l.has(c) && l.comp[c] == n.comp) p += lv - l.applied(c);
+		return p;
 	}
 
 	/**
@@ -632,7 +696,7 @@ public final class SurfaceReservoirs extends SavedData {
 	 * remainder to the largest one). A small part keeps only its real water. When no part is large, the surplus goes
 	 * to the clouds and the debt to the ground reserve of the zone (it was taken from the water of the world).
 	 */
-	void share(ServerLevel level, List<Reservoir> made, long pool, double evaporating) {
+	void share(ServerLevel level, List<Reservoir> made, long pool, double evaporating, BlockPos fallback) {
 		if (pool == 0 && evaporating == 0) return;
 		int min = minSurface(level);
 		long large = 0;
@@ -646,7 +710,8 @@ public final class SurfaceReservoirs extends SavedData {
 			Reservoir any = null;
 			for (Reservoir r : made) if (any == null || r.surface > any.surface) any = r;
 			BlockPos at = any == null ? null : anyColumn(any);
-			if (at == null) return; // nothing left of it: tests only (forget)
+			if (at == null) at = fallback; // nothing left of it (ran dry)
+			if (at == null) return;
 			if (pool > 0) io.github.nagsfov.ocwo.fluids.WaterReserves.toClouds(level, at, pool);
 			else io.github.nagsfov.ocwo.fluids.WaterReserves.get(level).addUnits(level, at, pool);
 			return;
@@ -661,7 +726,6 @@ public final class SurfaceReservoirs extends SavedData {
 		}
 		biggest.stock += pool - given;
 		biggest.evaporating += evaporating * biggest.surface / large;
-		for (Reservoir r : made) if (r.stock != 0) dirtyReservoirs.add(r.id);
 	}
 
 	/** A surface block of a reservoir (its first part), or null. */
@@ -707,6 +771,11 @@ public final class SurfaceReservoirs extends SavedData {
 				System.arraycopy(m, 0, l.mask, 0, Math.min(4, m.length));
 				int[] a = lc.getIntArray("a").orElse(null);
 				if (a != null && a.length == 256) l.applied = a;
+				int[] b = lc.getIntArray("b").orElse(null);
+				if (b != null && b.length == 256) {
+					l.bottom = new short[256];
+					for (int i = 0; i < 256; i++) l.bottom[i] = (short) b[i];
+				}
 				int[] p = lc.getIntArray("p").orElse(null);
 				if (p != null && p.length == 256) l.prepaid = p;
 				if (!l.empty()) s.layers.add(l);
@@ -766,6 +835,11 @@ public final class SurfaceReservoirs extends SavedData {
 				lc.putInt("y", l.y);
 				lc.put("m", new LongArrayTag(l.mask.clone()));
 				if (l.applied != null) lc.put("a", new IntArrayTag(l.applied.clone()));
+				if (l.bottom != null) {
+					int[] b = new int[256];
+					for (int i = 0; i < 256; i++) b[i] = l.bottom[i];
+					lc.put("b", new IntArrayTag(b));
+				}
 				if (l.prepaid != null) lc.put("p", new IntArrayTag(l.prepaid.clone()));
 				layers.add(lc);
 			}
@@ -800,6 +874,413 @@ public final class SurfaceReservoirs extends SavedData {
 		setDirty();
 	}
 
-	/** Unused set kept for the order of the dirty work (rule 3). */
-	final LongLinkedOpenHashSet dirtyReservoirs = new LongLinkedOpenHashSet();
+	/** Reservoirs whose stock or shape changed (thresholds to look at), in order. */
+	final LongLinkedOpenHashSet touchedReservoirs = new LongLinkedOpenHashSet();
+	/** Reservoirs whose loaded columns may not be at their level. */
+	final LongLinkedOpenHashSet needSync = new LongLinkedOpenHashSet();
+	/** Chunks loaded again, to bring to the level of their reservoirs. */
+	final LongLinkedOpenHashSet loadedChunks = new LongLinkedOpenHashSet();
+
+	// ------------------------------------------------------------------ rule 3: one stock per reservoir
+
+	/** On while this class changes water itself (its changes are real, not taken by a stock). */
+	private static boolean applying;
+
+	/** The layer of the column of pos whose water pos belongs to (pos between its bottom and one block above its top), or null. */
+	private static Layer columnLayer(ServerLevel level, Summary s, BlockPos pos, int c) {
+		Layer best = null;
+		int bestTop = Integer.MAX_VALUE;
+		for (Layer l : s.layers) {
+			if (!l.has(c)) continue;
+			int top = topY(l, c);
+			if (pos.getY() > top + 1 || pos.getY() < l.bottom(c) || top >= bestTop) continue;
+			best = l;
+			bestTop = top;
+		}
+		if (best == null || pos.getY() >= bestTop) return best;
+		// under the top: only through water all the way up (a cave under the sea floor is not the sea)
+		BlockPos.MutableBlockPos m = pos.mutable();
+		for (int y = pos.getY() + 1; y <= bestTop; y++) {
+			m.setY(y);
+			if (!level.getFluidState(m).getType().isSame(Fluids.WATER)) return null;
+		}
+		return best;
+	}
+
+	/**
+	 * Rule 3. The simulation (flow, pressure, moisture) changes the water at pos from {@code from} to {@code to}. In a
+	 * column of a large reservoir, the column keeps the level of its reservoir: water that comes in beyond it goes into
+	 * the stock, water taken from it is a debt of the stock (the level itself moves for the whole reservoir at once,
+	 * see {@link #tick}). A column below its level (a hole) fills up for real. Returns true when the change was taken
+	 * care of here (the caller does not change the block).
+	 */
+	public static boolean absorb(ServerLevel level, BlockPos pos, FluidState from, FluidState to) {
+		if (applying) return false;
+		boolean fromWater = !from.isEmpty() && from.getType().isSame(Fluids.WATER), toWater = !to.isEmpty() && to.getType().isSame(Fluids.WATER);
+		if ((!from.isEmpty() && !fromWater) || (!to.isEmpty() && !toWater) || (!fromWater && !toWater)) return false;
+		SurfaceReservoirs index = get(level);
+		if (index.summaries.isEmpty()) return false;
+		Summary s = index.summaries.get(ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4));
+		if (s == null) return false;
+		int c = ((pos.getZ() & 15) << 4) | (pos.getX() & 15);
+		Layer l = columnLayer(level, s, pos, c);
+		if (l == null) return false;
+		Reservoir r = l.nodes[l.comp[c]].res;
+		if (r.surface < minSurface(level)) return false;
+		int a0 = fromWater ? from.getAmount() : 0, a1 = toWater ? to.getAmount() : 0;
+		int e = Math.max(0, Math.min(8, height(l, c) - pos.getY() * 8));
+		int keep = Math.max(Math.min(a0, e), Math.min(a1, Math.max(a0, e)));
+		int delta = a1 - keep;
+		if (delta == 0) return false;
+		r.stock += (long) delta * U;
+		index.touchedReservoirs.add(r.id);
+		index.setDirty();
+		if (keep == a0) {
+			// the block keeps its level, but its neighbours go on as if it had changed (the water it gave flows on):
+			// at the end of the tick, when the water it gave is where it went
+			if (delta < 0) index.flowedFrom.add(pos.asLong());
+			return true;
+		}
+		// part of the change is real (a hole fills up to the level of the column): made here, and it wakes as usual
+		applying = true;
+		try {
+			io.github.nagsfov.ocwo.fluids.FluidUtils.setFluid(level, pos, (net.minecraft.world.level.material.FlowingFluid) Fluids.WATER, keep, false);
+		} finally {
+			applying = false;
+		}
+		return true;
+	}
+
+	/** Is this class changing water itself (the change is real: no stock takes it)? */
+	public static boolean isApplying() {
+		return applying;
+	}
+
+	/** Sets the water at pos for real (amount 0: none), without its stock taking it and without waking it. */
+	private static void set(ServerLevel level, BlockPos pos, int amount) {
+		applying = true;
+		io.github.nagsfov.ocwo.fluids.WaterRest.suppress(true);
+		try {
+			io.github.nagsfov.ocwo.fluids.FluidUtils.setFluid(level, pos, (net.minecraft.world.level.material.FlowingFluid) Fluids.WATER, amount, false);
+		} finally {
+			io.github.nagsfov.ocwo.fluids.WaterRest.suppress(false);
+			applying = false;
+		}
+	}
+
+	/** Most whole levels a closed reservoir moves in one tick. */
+	private static final int LEVELS_PER_TICK = 8;
+
+	/**
+	 * End of every tick: closed large reservoirs whose stock reached one level over their whole surface go up or down
+	 * by one level (rule 3; the debt of a closed reservoir never grows past one level: it is no endless source);
+	 * every second, the sea at its original level sends its surplus up to the clouds (rule 4); loaded columns are
+	 * brought to the level of their reservoir.
+	 */
+	public static void tick(ServerLevel level) {
+		if (!enabled(level)) return;
+		SurfaceReservoirs index = get(level);
+		if (index.reservoirs.isEmpty()) return;
+		int min = minSurface(level);
+		if (!index.touchedReservoirs.isEmpty()) {
+			long[] ids = index.touchedReservoirs.toLongArray();
+			index.touchedReservoirs.clear();
+			for (long id : ids) {
+				Reservoir r = index.reservoirs.get(id);
+				if (r == null || r.surface < min || !r.closed()) continue;
+				for (int i = 0; i < LEVELS_PER_TICK && r.surface > 0; i++) {
+					long perLevel = (long) r.surface * U;
+					if (r.stock >= perLevel) {
+						r.stock -= perLevel;
+						r.lv++;
+					} else if (r.stock <= -perLevel) {
+						r.stock += perLevel;
+						r.lv--;
+					} else break;
+					index.needSync.add(r.id);
+					index.syncReservoir(level, r);
+					if (!index.dried.isEmpty()) index.reshapeDried(level);
+					r = index.reservoirs.get(id);
+					if (r == null || r.surface < min) break;
+				}
+				if (r != null && r.surface >= min && Math.abs(r.stock) >= (long) r.surface * U) index.touchedReservoirs.add(r.id);
+			}
+		}
+		if (level.getGameTime() % 20 == 0) index.evaporate(level, min);
+		if (!index.needSync.isEmpty()) {
+			long[] ids = index.needSync.toLongArray();
+			index.needSync.clear();
+			for (long id : ids) {
+				Reservoir r = index.reservoirs.get(id);
+				if (r != null && r.surface >= min) index.syncReservoir(level, r);
+			}
+		}
+		if (!index.loadedChunks.isEmpty()) {
+			long[] chunks = index.loadedChunks.toLongArray();
+			index.loadedChunks.clear();
+			for (long ch : chunks) {
+				Summary s = index.summaries.get(ch);
+				LevelChunk c = level.getChunkSource().getChunkNow(ChunkPos.getX(ch), ChunkPos.getZ(ch));
+				if (s == null || c == null) continue;
+				for (Layer l : s.layers)
+					for (Node n : l.nodes) if (n.res.surface >= min) index.syncNode(level, n);
+			}
+		}
+		if (!index.dried.isEmpty()) index.reshapeDried(level);
+		if (!index.flowedFrom.isEmpty()) {
+			long[] from = index.flowedFrom.toLongArray();
+			index.flowedFrom.clear();
+			BlockPos.MutableBlockPos q = new BlockPos.MutableBlockPos();
+			for (long p : from)
+				for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
+					q.set(BlockPos.getX(p) + d.getStepX(), BlockPos.getY(p) + d.getStepY(), BlockPos.getZ(p) + d.getStepZ());
+					if (!level.isLoaded(q)) continue;
+					FluidState qf = level.getFluidState(q);
+					if (!qf.isEmpty() && !level.getFluidTicks().hasScheduledTick(q, qf.getType())) level.scheduleTick(q.immutable(), qf.getType(), qf.getType().getTickDelay(level));
+				}
+		}
+	}
+
+	/** Blocks that kept their level while giving water this tick (their neighbours get a tick at its end). */
+	final LongLinkedOpenHashSet flowedFrom = new LongLinkedOpenHashSet();
+	/** Tests: chunks kept unknown (as if never generated) even if they are loaded again. */
+	final it.unimi.dsi.fastutil.longs.LongOpenHashSet keptUnknown = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+	/** Brings every loaded column of a reservoir to its level. */
+	void syncReservoir(ServerLevel level, Reservoir r) {
+		for (int i = 0; i < r.nodes.size(); i++) {
+			Node n = r.nodes.get(i);
+			if (level.getChunkSource().getChunkNow(ChunkPos.getX(n.summary.chunk), ChunkPos.getZ(n.summary.chunk)) != null) syncNode(level, n);
+		}
+	}
+
+	/** Columns that ran dry while going down (chunk -> layer y -> columns), to take out of their layer. */
+	final Long2ObjectOpenHashMap<it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<it.unimi.dsi.fastutil.ints.IntArrayList>> dried = new Long2ObjectOpenHashMap<>();
+
+	/** Brings the columns of a loaded part to the level of its reservoir, one level at a time. */
+	void syncNode(ServerLevel level, Node n) {
+		Reservoir r = n.res;
+		Layer l = n.layer;
+		int cx = ChunkPos.getX(n.summary.chunk), cz = ChunkPos.getZ(n.summary.chunk);
+		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+		for (int c = 0; c < 256; c++) {
+			if (!l.has(c) || l.comp[c] != n.comp) continue;
+			int x = (cx << 4) | (c & 15), z = (cz << 4) | (c >> 4);
+			boolean raised = false;
+			while (l.applied(c) != r.lv) {
+				if (l.applied == null) l.applied = new int[256];
+				int h = height(l, c);
+				if (l.applied[c] < r.lv) {
+					// up: one level on the top block, or a new block of one level above a full one
+					int y = Math.floorDiv(h, 8), have = h - y * 8;
+					m.set(x, y, z);
+					FluidState fs = level.getFluidState(m);
+					boolean water = fs.getType().isSame(Fluids.WATER);
+					var bs = level.getBlockState(m);
+					if (water ? fs.getAmount() == have && bs.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock
+							: have == 0 && (bs.isAir() || (bs.canBeReplaced() && fs.isEmpty()))) {
+						set(level, m.immutable(), have + 1);
+						raised = true;
+					} else {
+						r.stock += U; // the column cannot go up (a ceiling, a block in the way): the level stays in the stock
+					}
+					l.applied[c]++;
+				} else {
+					// down: one level less on the top block
+					int y = Math.floorDiv(h - 1, 8), have = h - y * 8;
+					m.set(x, y, z);
+					FluidState fs = level.getFluidState(m);
+					if (fs.getType().isSame(Fluids.WATER) && level.getBlockState(m).getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) {
+						set(level, m.immutable(), fs.getAmount() - 1);
+					} else {
+						r.stock -= U; // nothing to take there: the debt stays in the stock
+					}
+					l.applied[c]--;
+					if (height(l, c) <= l.bottom(c) * 8) {
+						// down to its bottom: the column ran dry
+						markDry(n.summary.chunk, l.y, c);
+						break;
+					}
+				}
+			}
+			if (raised) wakeEdges(level, x, topY(l, c), z);
+		}
+		setDirty();
+	}
+
+	private void markDry(long chunk, int y, int c) {
+		dried.computeIfAbsent(chunk, k -> new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>())
+				.computeIfAbsent(y, k -> new it.unimi.dsi.fastutil.ints.IntArrayList()).add(c);
+	}
+
+	/** A raised top block next to room for water outside the reservoir wakes up: the water spills over for real. */
+	private static void wakeEdges(ServerLevel level, int x, int y, int z) {
+		BlockPos p = new BlockPos(x, y, z);
+		for (var d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+			BlockPos q = p.relative(d);
+			if (!level.isLoaded(q)) continue;
+			FluidState fs = level.getFluidState(q);
+			var bs = level.getBlockState(q);
+			if ((fs.isEmpty() && (bs.isAir() || bs.canBeReplaced())) || (fs.getType().isSame(Fluids.WATER) && fs.getAmount() < level.getFluidState(p).getAmount())) {
+				io.github.nagsfov.ocwo.fluids.WaterRest.wake(level, p);
+				FluidState here = level.getFluidState(p);
+				if (!here.isEmpty()) level.scheduleTick(p, here.getType(), here.getType().getTickDelay(level));
+				return;
+			}
+		}
+	}
+
+	/** Columns that ran dry leave their layer; their reservoirs are made again (rule 5). */
+	void reshapeDried(ServerLevel level) {
+		var all = new Long2ObjectOpenHashMap<>(dried);
+		dried.clear();
+		for (var e : all.long2ObjectEntrySet()) {
+			Summary s = summaries.get(e.getLongKey());
+			if (s == null) continue;
+			for (var le : e.getValue().int2ObjectEntrySet()) {
+				Layer l = s.layer(le.getIntKey());
+				if (l == null) continue;
+				Layer nl = copy(l);
+				for (int c : le.getValue()) nl.set(c, false);
+				reshape(level, s, l, nl);
+			}
+		}
+	}
+
+	/** A copy of a layer (mask and level offsets), to be changed and put in its place. */
+	private static Layer copy(Layer l) {
+		Layer nl = new Layer(l.y);
+		System.arraycopy(l.mask, 0, nl.mask, 0, 4);
+		if (l.applied != null) nl.applied = l.applied.clone();
+		if (l.bottom != null) nl.bottom = l.bottom.clone();
+		return nl;
+	}
+
+	/** Puts {@code nl} in the place of the layer {@code l} of s (or adds it if l is null), and makes the reservoirs again. */
+	void reshape(ServerLevel level, Summary s, Layer l, Layer nl) {
+		Set<Reservoir> touched = new LinkedHashSet<>();
+		Set<Node> removed = new java.util.HashSet<>();
+		if (l != null) {
+			for (Node n : l.nodes) {
+				touched.add(n.res);
+				removed.add(n);
+			}
+			s.layers.remove(l);
+		}
+		List<Node> fresh = new ArrayList<>();
+		if (!nl.empty()) {
+			s.layers.add(nl);
+			parts(s, nl);
+			for (Node n : nl.nodes) {
+				fresh.add(n);
+				for (Node m : links(n)) touched.add(m.res);
+			}
+		}
+		if (s.layers.isEmpty()) summaries.remove(s.chunk);
+		else if (!summaries.containsKey(s.chunk)) summaries.put(s.chunk, s);
+		repartition(level, touched, removed, fresh);
+		setDirty();
+	}
+
+	// ------------------------------------------------------------------ rule 4: the sea sends its surplus up
+
+	/**
+	 * Every second: a large reservoir that is the sea at its original level (its surface at the sea level, not moved)
+	 * sends its surplus up to the clouds of the zones it covers, by share of surface and with the heat of each part
+	 * ({@code ocwo:sea_evaporation} units per 100 surface blocks in a temperate biome), nothing where it rains.
+	 */
+	void evaporate(ServerLevel level, int min) {
+		int rate = OcwoFluidGameRules.SEA_EVAPORATION == null ? 4 : level.getGameRules().get(OcwoFluidGameRules.SEA_EVAPORATION);
+		if (rate <= 0) return;
+		boolean raining = level.isRaining();
+		for (Reservoir r : reservoirs.values()) {
+			if (r.stock <= 0 || r.lv != 0 || r.surface < min || r.nodes.isEmpty()) continue;
+			Node first = r.nodes.get(0);
+			int cx = ChunkPos.getX(first.summary.chunk), cz = ChunkPos.getZ(first.summary.chunk);
+			if (r.y0 != WaterCycle.seaLevel(level, (cx << 4) + 8, (cz << 4) + 8) - 1) continue; // a lake: it keeps its water
+			for (Node n : r.nodes) {
+				if (r.stock <= 0) break;
+				if (raining && n.summary.precipitation) continue;
+				r.evaporating += rate * n.count * n.summary.heat / 100.0;
+				long units = Math.min(r.stock, (long) Math.floor(r.evaporating));
+				if (units <= 0) continue;
+				r.evaporating -= units;
+				r.stock -= units;
+				seaEvaporated += units;
+				int nx = ChunkPos.getX(n.summary.chunk), nz = ChunkPos.getZ(n.summary.chunk);
+				io.github.nagsfov.ocwo.fluids.WaterReserves.toClouds(level, new BlockPos((nx << 4) + 8, n.layer.y, (nz << 4) + 8), units);
+			}
+			if (r.stock <= 0) r.evaporating = 0;
+			setDirty();
+		}
+	}
+
+	// ------------------------------------------------------------------ rule 5: dams, cuts and joins
+
+	/** Can water not go through this block (a dam)? */
+	private static boolean blocksWater(net.minecraft.world.level.block.state.BlockState s) {
+		return !s.isAir() && !s.canBeReplaced() && s.getFluidState().isEmpty()
+				&& !(s.getBlock() instanceof net.minecraft.world.level.block.LiquidBlockContainer);
+	}
+
+	/**
+	 * A block changed for real (a player, a piston...). A block that stops water put on the top of a column of a
+	 * reservoir takes the column out (a dam); a block that stops water taken away next to the top of a column at the
+	 * same height lets a new column in (the water flows in for real, out of the reservoir's stock). The reservoirs are
+	 * made again: cut in two, joined (rule 5).
+	 */
+	public static void onBlockChanged(ServerLevel level, BlockPos pos, net.minecraft.world.level.block.state.BlockState oldState, net.minecraft.world.level.block.state.BlockState newState) {
+		boolean was = blocksWater(oldState), is = blocksWater(newState);
+		if (was == is) return;
+		SurfaceReservoirs index = get(level);
+		if (index.summaries.isEmpty()) return;
+		long ch = ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4);
+		Summary s = index.summaries.get(ch);
+		int c = ((pos.getZ() & 15) << 4) | (pos.getX() & 15);
+		if (is) {
+			if (s == null) return;
+			for (Layer l : new ArrayList<>(s.layers)) {
+				if (!l.has(c) || topY(l, c) != pos.getY()) continue;
+				Layer nl = copy(l);
+				nl.set(c, false);
+				index.reshape(level, s, l, nl);
+				return;
+			}
+			return;
+		}
+		// taken away: a column joins the layer of a neighbour column whose top is at this height
+		if (s != null) for (Layer l : s.layers) if (l.has(c) && topY(l, c) >= pos.getY()) return; // already a column
+		for (var d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+			int nx = pos.getX() + d.getStepX(), nz = pos.getZ() + d.getStepZ();
+			Summary ns = index.summaries.get(ChunkPos.pack(nx >> 4, nz >> 4));
+			if (ns == null) continue;
+			int nc = ((nz & 15) << 4) | (nx & 15);
+			for (Layer nl0 : ns.layers) {
+				if (!nl0.has(nc) || topY(nl0, nc) != pos.getY()) continue;
+				if (s == null) s = new Summary(ch);
+				Layer l = s.layer(nl0.y);
+				Layer nl = l == null ? new Layer(nl0.y) : copy(l);
+				nl.set(c, true);
+				nl.setBottom(c, Math.min(pos.getY(), nl0.y));
+				if (nl0.applied(nc) != 0) {
+					if (nl.applied == null) nl.applied = new int[256];
+					nl.applied[c] = nl0.applied(nc);
+				}
+				index.reshape(level, s, l, nl);
+				return;
+			}
+		}
+	}
+
+	// ------------------------------------------------------------------ tests
+
+	/** Tests: adds units to the stock of the reservoir of pos (as if water had come in). */
+	public void addStock(ServerLevel level, BlockPos pos, long units) {
+		Reservoir r = reservoirOf(pos);
+		if (r == null) throw new IllegalStateException("no reservoir at " + pos.toShortString());
+		r.stock += units;
+		touchedReservoirs.add(r.id);
+		setDirty();
+	}
+// end
 }

@@ -367,6 +367,7 @@ public class CustomFluidTicks extends LevelTicks<Fluid> {
 		}
 		// the deep reserve of each zone slowly goes up to the clouds (07 rule 8)
 		WaterReserves.get(world).geothermal(world);
+		io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.tick(world);
 		// the blocks whose darkening changed this tick, to the players who see them
 		io.github.nagsfov.ocwo.moisture.WetSync.flush(world);
 		io.github.nagsfov.ocwo.debug.OcwoDebug.tick(world);

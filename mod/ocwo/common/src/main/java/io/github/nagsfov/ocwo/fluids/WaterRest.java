@@ -217,6 +217,7 @@ public final class WaterRest {
 				|| oldState.getCollisionShape(level, pos).isEmpty() != newState.getCollisionShape(level, pos).isEmpty();
 		if (fluidChanged) touch(level, pos);
 		if (fluidChanged || passChanged) wakeAround(level, pos);
+		if (passChanged) io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.onBlockChanged(level, pos, oldState, newState);
 	}
 
 	/** The fluid at pos really changed (also in the fluid layer): no longer natural, and it wakes its neighbours. */
@@ -246,7 +247,10 @@ public final class WaterRest {
 	 * change the block). Otherwise false: the change happens for real (and wakes the block).
 	 */
 	public static boolean absorbByReserve(ServerLevel level, BlockPos pos, FluidState from, FluidState to) {
-		if (!simulating || suppressed > 0 || !enabled(level) || from.isEmpty()) return false;
+		if (!simulating || suppressed > 0 || !enabled(level) || io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.isApplying()) return false;
+		// a column of a large reservoir (sea or lake, 07 rule 3): its stock takes the difference
+		if (io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.absorb(level, pos, from, to)) return true;
+		if (from.isEmpty()) return false;
 		if (!to.isEmpty() && !to.getType().isSame(from.getType())) return false;
 		if (!isNatural(level, pos)) return false;
 		int diff = (to.isEmpty() ? 0 : to.getAmount()) - from.getAmount();
