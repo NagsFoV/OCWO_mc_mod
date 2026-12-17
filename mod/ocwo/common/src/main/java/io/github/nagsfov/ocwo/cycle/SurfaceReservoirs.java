@@ -266,6 +266,11 @@ public final class SurfaceReservoirs extends SavedData {
 	 * the column next to it is not of the same reservoir (debug display).
 	 */
 	public void columns(int cx0, int cz0, int cx1, int cz1, ColumnVisitor visitor) {
+		columns(cx0, cz0, cx1, cz1, visitor, true);
+	}
+
+	/** Same, without the borders (0) when withBorders is false (faster: the map). */
+	public void columns(int cx0, int cz0, int cx1, int cz1, ColumnVisitor visitor, boolean withBorders) {
 		for (int cx = cx0; cx <= cx1; cx++)
 			for (int cz = cz0; cz <= cz1; cz++) {
 				Summary s = summaries.get(ChunkPos.pack(cx, cz));
@@ -276,7 +281,7 @@ public final class SurfaceReservoirs extends SavedData {
 						Reservoir r = l.nodes[l.comp[c]].res;
 						int x = (cx << 4) | (c & 15), z = (cz << 4) | (c >> 4);
 						int borders = 0;
-						for (int side = 0; side < 4; side++)
+						if (withBorders) for (int side = 0; side < 4; side++)
 							if (reservoirAt(x + DX[side], l.y, z + DZ[side]) != r) borders |= 1 << side;
 						visitor.visit(r, x, topY(l, c), z, borders);
 					}

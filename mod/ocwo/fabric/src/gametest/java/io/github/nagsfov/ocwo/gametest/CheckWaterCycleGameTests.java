@@ -947,6 +947,34 @@ public class CheckWaterCycleGameTests {
 				boolean zoneLabel = false;
 				for (var l : all.labels()) zoneLabel |= l.lines().get(0).startsWith("ocwo.debug.view.zone.title");
 				if (!zoneLabel) throw new IllegalStateException("no zone label");
+				// the map seen from above, around the trough: its cells are the sea (with its values), its chunks known
+				BlockPos a = h.absolutePos(new BlockPos(1, 2, 1));
+				var map = io.github.nagsfov.ocwo.debug.DebugMap.build(level, a.getX() >> 4, a.getZ() >> 4, 8);
+				long mapNanos = io.github.nagsfov.ocwo.debug.DebugMap.lastNanos;
+				for (int x = 1; x <= L; x++)
+					for (int z = 1; z <= 4; z++) {
+						BlockPos b = h.absolutePos(new BlockPos(x, 2, z));
+						int c = map.cellIndex(b.getX(), b.getZ());
+						if (c < 0 || map.cells()[c] == 0) throw new IllegalStateException("map: no reservoir at " + x + " 2 " + z);
+						var mr = map.reservoirs().get(map.cells()[c] - 1);
+						if (mr.id() != r.id()) throw new IllegalStateException("map: reservoir " + mr.id() + " at " + x + " 2 " + z + " instead of " + r.id());
+					}
+				var mr = map.reservoirs().get(map.cells()[map.cellIndex(a.getX(), a.getZ())] - 1);
+				if (mr.surface() != L * 4 || mr.kind() != SurfaceReservoirs.Kind.SEA.ordinal() || mr.volumeLevels() != L * 4 * 8 + r.stock() / U)
+					throw new IllegalStateException("map: values of the sea " + mr);
+				if (map.known()[map.radius() * map.side() + map.radius()] != 1) throw new IllegalStateException("map: the chunk of the trough is not known");
+				if (map.zones().stream().noneMatch(zn -> zn.zx() == a.getX() >> 6 && zn.zz() == a.getZ() >> 6)) throw new IllegalStateException("map: its zone is missing");
+				var mbuf = io.netty.buffer.Unpooled.buffer();
+				io.github.nagsfov.ocwo.debug.DebugMapPayload.STREAM_CODEC.encode(mbuf, map);
+				int mapBytes = mbuf.readableBytes();
+				if (!io.github.nagsfov.ocwo.debug.DebugMapPayload.STREAM_CODEC.decode(mbuf).sameAs(map)) throw new IllegalStateException("map payload changed on the way");
+				var big = io.github.nagsfov.ocwo.debug.DebugMap.build(level, a.getX() >> 4, a.getZ() >> 4, 64);
+				long bigNanos = io.github.nagsfov.ocwo.debug.DebugMap.lastNanos;
+				if (big.radius() != io.github.nagsfov.ocwo.debug.DebugMapPayload.MAX_RADIUS) throw new IllegalStateException("map: radius not limited " + big.radius());
+				var bbuf = io.netty.buffer.Unpooled.buffer();
+				io.github.nagsfov.ocwo.debug.DebugMapPayload.STREAM_CODEC.encode(bbuf, big);
+				System.out.println("[OCWO-TEST] map: radius 8 " + mapBytes + " bytes, " + String.format(java.util.Locale.ROOT, "%.2f", mapNanos / 1e6)
+						+ " ms; radius 32 " + bbuf.readableBytes() + " bytes, " + String.format(java.util.Locale.ROOT, "%.2f", bigNanos / 1e6) + " ms");
 				// the commands parse
 				var dispatcher = level.getServer().getCommands().getDispatcher();
 				var source = level.getServer().createCommandSourceStack();

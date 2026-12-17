@@ -154,5 +154,22 @@
 	"ocwo.dir.s": "S",
 	"ocwo.dir.sw": "SW",
 	"ocwo.dir.w": "W",
-	"ocwo.dir.nw": "NW"
+	"ocwo.dir.nw": "NW",
+	"key.ocwo.map": "OCWO map",
+	"key.category.ocwo.ocwo": "OCWO",
+	"ocwo.map.title": "OCWO map",
+	"ocwo.map.waiting": "Waiting for the server...",
+	"ocwo.map.denied": "The OCWO map is for operators.",
+	"ocwo.map.no_server": "The server has no OCWO.",
+	"ocwo.map.layer.reservoirs": "Reservoirs",
+	"ocwo.map.layer.zones": "Zones",
+	"ocwo.map.layer.sources": "Sources",
+	"ocwo.map.layer.unknown": "Not generated",
+	"ocwo.map.layer.chunks": "Chunks",
+	"ocwo.map.me": "On me",
+	"ocwo.map.help": "Drag: move. Wheel: zoom (%s chunks around). Click a reservoir: details in the chat. Grey: chunks not generated.",
+	"ocwo.map.zone.reserve": "Reserve %s",
+	"ocwo.map.zone.clouds": "Clouds %s",
+	"ocwo.map.at": "x %s, z %s",
+	"ocwo.map.click": "Click: details in the chat"
 }

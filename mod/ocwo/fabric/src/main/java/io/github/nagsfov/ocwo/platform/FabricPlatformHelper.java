@@ -161,6 +161,12 @@ public class FabricPlatformHelper implements IPlatformHelper {
 				.register(io.github.nagsfov.ocwo.moisture.WetBlocksPayload.TYPE, io.github.nagsfov.ocwo.moisture.WetBlocksPayload.STREAM_CODEC);
 		net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.serverboundPlay()
 				.register(io.github.nagsfov.ocwo.debug.DebugSubscribePayload.TYPE, io.github.nagsfov.ocwo.debug.DebugSubscribePayload.STREAM_CODEC);
+		net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay()
+				.register(io.github.nagsfov.ocwo.debug.DebugMapPayload.TYPE, io.github.nagsfov.ocwo.debug.DebugMapPayload.STREAM_CODEC);
+		net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.serverboundPlay()
+				.register(io.github.nagsfov.ocwo.debug.DebugMapPayload.Request.TYPE, io.github.nagsfov.ocwo.debug.DebugMapPayload.Request.STREAM_CODEC);
+		net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.registerGlobalReceiver(io.github.nagsfov.ocwo.debug.DebugMapPayload.Request.TYPE,
+				(payload, context) -> io.github.nagsfov.ocwo.debug.OcwoDebug.onMapRequest(context.player(), payload));
 		net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.registerGlobalReceiver(io.github.nagsfov.ocwo.debug.DebugSubscribePayload.TYPE,
 				(payload, context) -> io.github.nagsfov.ocwo.debug.OcwoDebug.onSubscribe(context.player(), payload.mask()));
 		net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register(
@@ -170,6 +176,13 @@ public class FabricPlatformHelper implements IPlatformHelper {
 	@Override
 	public void sendDebug(net.minecraft.server.level.ServerPlayer player, io.github.nagsfov.ocwo.debug.DebugPayload payload) {
 		if (net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, io.github.nagsfov.ocwo.debug.DebugPayload.TYPE)) {
+			net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
+		}
+	}
+
+	@Override
+	public void sendDebugMap(net.minecraft.server.level.ServerPlayer player, io.github.nagsfov.ocwo.debug.DebugMapPayload payload) {
+		if (net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, io.github.nagsfov.ocwo.debug.DebugMapPayload.TYPE)) {
 			net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
 		}
 	}

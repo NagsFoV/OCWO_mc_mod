@@ -90,6 +90,9 @@ public interface IPlatformHelper {
 	/** The debug layers around a player who turned them on ({@code /ocwo debug <layer>}). */
 	void sendDebugView(net.minecraft.server.level.ServerPlayer player, io.github.nagsfov.ocwo.debug.DebugViewPayload payload);
 
+	/** The OCWO map a player asked for (the map key of the client). */
+	void sendDebugMap(net.minecraft.server.level.ServerPlayer player, io.github.nagsfov.ocwo.debug.DebugMapPayload payload);
+
 	// ---- Blocks and fluids ----
 
 	/** Whether fire can burn this block (loader flammability registry). */

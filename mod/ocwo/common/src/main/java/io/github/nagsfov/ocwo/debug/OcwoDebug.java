@@ -175,7 +175,25 @@ public final class OcwoDebug {
 	public static void onPlayerLeft(UUID id) {
 		SUBSCRIBED.remove(id);
 		VIEWERS.remove(id);
+		MAP_ASKED.remove(id);
 		refreshActive();
+	}
+
+	/** Last map request of each player (game time), to answer at most 4 a second. */
+	private static final Map<UUID, Long> MAP_ASKED = new ConcurrentHashMap<>();
+
+	/** A player asked for the OCWO map (key of the client): the map, or a refusal if not an operator. */
+	public static void onMapRequest(ServerPlayer player, DebugMapPayload.Request request) {
+		ServerLevel level = (ServerLevel) player.level();
+		long now = level.getGameTime();
+		Long last = MAP_ASKED.get(player.getUUID());
+		if (last != null && now - last < 5 && now >= last) return;
+		MAP_ASKED.put(player.getUUID(), now);
+		if (!mayUseSimulation(player)) {
+			Services.PLATFORM.sendDebugMap(player, DebugMap.denied(request));
+			return;
+		}
+		Services.PLATFORM.sendDebugMap(player, DebugMap.build(level, request.cx(), request.cz(), request.radius()));
 	}
 
 	/** Who may use the display and the lists of reservoirs (else a message and null). */

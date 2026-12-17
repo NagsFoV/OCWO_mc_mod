@@ -136,6 +136,11 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
 	}
 
 	@Override
+	public void sendDebugMap(net.minecraft.server.level.ServerPlayer player, io.github.nagsfov.ocwo.debug.DebugMapPayload payload) {
+		throw todo();
+	}
+
+	@Override
 	public boolean isFlammable(BlockState state) {
 		throw todo();
 	}

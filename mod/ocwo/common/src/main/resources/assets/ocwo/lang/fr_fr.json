@@ -141,5 +141,22 @@
 	"ocwo.dir.s": "S",
 	"ocwo.dir.sw": "SO",
 	"ocwo.dir.w": "O",
-	"ocwo.dir.nw": "NO"
+	"ocwo.dir.nw": "NO",
+	"key.ocwo.map": "Carte OCWO",
+	"key.category.ocwo.ocwo": "OCWO",
+	"ocwo.map.title": "Carte OCWO",
+	"ocwo.map.waiting": "En attente du serveur…",
+	"ocwo.map.denied": "La carte OCWO est réservée aux opérateurs.",
+	"ocwo.map.no_server": "Le serveur n'a pas OCWO.",
+	"ocwo.map.layer.reservoirs": "Réservoirs",
+	"ocwo.map.layer.zones": "Zones",
+	"ocwo.map.layer.sources": "Sources",
+	"ocwo.map.layer.unknown": "Non générés",
+	"ocwo.map.layer.chunks": "Chunks",
+	"ocwo.map.me": "Sur moi",
+	"ocwo.map.help": "Glisser : déplacer. Molette : zoom (%s chunks autour). Clic sur un réservoir : détail dans le chat. Gris : chunks pas encore générés.",
+	"ocwo.map.zone.reserve": "Réserve %s",
+	"ocwo.map.zone.clouds": "Nuages %s",
+	"ocwo.map.at": "x %s, z %s",
+	"ocwo.map.click": "Clic : détail dans le chat"
 }
