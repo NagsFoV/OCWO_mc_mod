@@ -343,6 +343,7 @@ public final class OcwoDebug {
 				BuiltInRegistries.BLOCK.getKey(props.transformTo()).toString(), key("ocwo.debug.stage." + props.transformStage().id)));
 		if (props.revertTo() != null) out.add(line("ocwo.debug.block.revert",
 				BuiltInRegistries.BLOCK.getKey(props.revertTo()).toString(), key("ocwo.debug.stage." + props.revertStage().id)));
+		if (sim.isSealed(pos)) out.add(line("ocwo.debug.block.sealed"));
 		out.add(line(sim.isActive(pos) ? "ocwo.debug.block.active" : "ocwo.debug.block.idle"));
 	}
 
@@ -417,6 +418,9 @@ public final class OcwoDebug {
 		else out.add(line("ocwo.debug.res.source", nearest.toShortString(), String.format(Locale.ROOT, "%.0f", Math.sqrt(best))));
 		// the saturated ground looked at, its cluster and outlet
 		if (ground.getType() == HitResult.Type.BLOCK) {
+			MoistureProps gp = MoistureData.get(level.getBlockState(ground.getBlockPos()));
+			if (gp != null && gp.holdsMoisture()) out.add(line("ocwo.debug.res.sealed",
+					key(CustomFluidTicks.get(level).moisture().isSealed(ground.getBlockPos()) ? "ocwo.debug.res.sealed.yes" : "ocwo.debug.res.sealed.no")));
 			var cluster = CustomFluidTicks.get(level).moisture().inspectCluster(ground.getBlockPos());
 			if (cluster == null) out.add(line("ocwo.debug.res.cluster.none"));
 			else out.add(line("ocwo.debug.res.cluster", cluster.blocks(), cluster.more() ? "+" : "",

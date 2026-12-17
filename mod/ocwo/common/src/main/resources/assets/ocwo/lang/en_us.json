@@ -92,5 +92,11 @@
 	"ocwo.debug.view.on": "Display of the reservoirs on: blue above lakes and seas that pay out of their surface, orange above saturated ground, green at zone sources.",
 	"ocwo.debug.view.off": "Display of the reservoirs off.",
 	"ocwo.debug.view.operators": "The display of the reservoirs is for operators.",
-	"ocwo.debug.view.players": "Only a player can show the reservoirs."
+	"ocwo.debug.view.players": "Only a player can show the reservoirs.",
+	"gamerule.ocwo.sealing_days": "Days for a bed to seal",
+	"gamerule.ocwo.sealing_days.description": "A saturated block of soil against still water seals in about this many in-game days: it looks the same, but moisture goes through it like through clay (lake beds). 0 = never",
+	"ocwo.debug.block.sealed": "Sealed: moisture goes through like clay (lake bed)",
+	"ocwo.debug.res.sealed": "OCWO ground looked at: %s",
+	"ocwo.debug.res.sealed.yes": "sealed (moisture goes through like clay)",
+	"ocwo.debug.res.sealed.no": "not sealed"
 }

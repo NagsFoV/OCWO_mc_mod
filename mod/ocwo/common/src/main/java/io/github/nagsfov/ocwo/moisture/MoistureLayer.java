@@ -26,6 +26,11 @@ public final class MoistureLayer {
 
 	/** Section index (chunk.getSectionIndex) -> 4096 cells. */
 	private final Int2ObjectMap<short[]> sections = new Int2ObjectOpenHashMap<>();
+	/**
+	 * Sealed flags (07 rule 6), one bit per cell, only for sections with an array and at least one sealed block. The
+	 * block looks the same, but moisture goes through it like through clay.
+	 */
+	private final Int2ObjectMap<long[]> sealed = new Int2ObjectOpenHashMap<>();
 
 	public MoistureLayer() {
 	}
@@ -46,11 +51,48 @@ public final class MoistureLayer {
 
 	/** Gives the section of pos its array; {@code init} gives each cell (index y << 8 | z << 4 | x) its value. */
 	public void ensure(ChunkAccess chunk, BlockPos pos, java.util.function.IntUnaryOperator init) {
+		ensure(chunk, pos, init, null);
+	}
+
+	/** Same, with the sealed flag of each cell at the generation ({@code sealedInit}, may be null: none). */
+	public void ensure(ChunkAccess chunk, BlockPos pos, java.util.function.IntUnaryOperator init, java.util.function.IntPredicate sealedInit) {
 		int index = chunk.getSectionIndex(pos.getY());
 		if (sections.containsKey(index)) return;
 		short[] s = new short[4096];
 		for (int k = 0; k < 4096; k++) s[k] = (short) Math.max(0, Math.min(Short.MAX_VALUE, init.applyAsInt(k)));
 		sections.put(index, s);
+		if (sealedInit != null) {
+			long[] bits = null;
+			for (int k = 0; k < 4096; k++) {
+				if (!sealedInit.test(k)) continue;
+				if (bits == null) bits = new long[64];
+				bits[k >> 6] |= 1L << (k & 63);
+			}
+			if (bits != null) sealed.put(index, bits);
+		}
+	}
+
+	/** Sealed flag of a cell (the section must have an array, see {@link #has}). */
+	public boolean isSealed(ChunkAccess chunk, BlockPos pos) {
+		long[] bits = sealed.get(chunk.getSectionIndex(pos.getY()));
+		if (bits == null) return false;
+		int k = cell(pos);
+		return (bits[k >> 6] & (1L << (k & 63))) != 0;
+	}
+
+	/** Sets the sealed flag of a cell (the section must have an array). */
+	public void setSealed(ChunkAccess chunk, BlockPos pos, boolean on) {
+		int index = chunk.getSectionIndex(pos.getY());
+		if (!sections.containsKey(index)) return;
+		long[] bits = sealed.get(index);
+		if (bits == null) {
+			if (!on) return;
+			bits = new long[64];
+			sealed.put(index, bits);
+		}
+		int k = cell(pos);
+		if (on) bits[k >> 6] |= 1L << (k & 63);
+		else bits[k >> 6] &= ~(1L << (k & 63));
 	}
 
 	/** Sets a stored value (the section must have an array, see {@link #ensure}). */
@@ -113,6 +155,12 @@ public final class MoistureLayer {
 			}
 			layer.sections.put(index, s);
 		}
+		for (Tag t : root.getListOrEmpty("sealed")) {
+			CompoundTag sec = t.asCompound().orElse(null);
+			if (sec == null) continue;
+			long[] bits = sec.getLongArray("b").orElse(new long[0]);
+			if (bits.length == 64) layer.sealed.put(sec.getIntOr("i", 0), bits);
+		}
 		return layer;
 	}
 
@@ -132,6 +180,15 @@ public final class MoistureLayer {
 			list.add(sec);
 		}
 		root.put("sections", list);
+		ListTag seals = new ListTag();
+		for (Int2ObjectMap.Entry<long[]> e : sealed.int2ObjectEntrySet()) {
+			if (!sections.containsKey(e.getIntKey())) continue;
+			CompoundTag sec = new CompoundTag();
+			sec.putInt("i", e.getIntKey());
+			sec.put("b", new net.minecraft.nbt.LongArrayTag(e.getValue()));
+			seals.add(sec);
+		}
+		if (!seals.isEmpty()) root.put("sealed", seals);
 		return root;
 	}
 }

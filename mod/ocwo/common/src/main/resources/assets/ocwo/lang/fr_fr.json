@@ -79,5 +79,11 @@
 	"ocwo.debug.view.on": "Affichage des réservoirs activé : bleu au-dessus des lacs et des mers qui paient avec leur surface, orange au-dessus du sol saturé, vert aux sources de zone.",
 	"ocwo.debug.view.off": "Affichage des réservoirs désactivé.",
 	"ocwo.debug.view.operators": "L'affichage des réservoirs est réservé aux opérateurs.",
-	"ocwo.debug.view.players": "Seul un joueur peut afficher les réservoirs."
+	"ocwo.debug.view.players": "Seul un joueur peut afficher les réservoirs.",
+	"gamerule.ocwo.sealing_days": "Jours pour qu'un fond se colmate",
+	"gamerule.ocwo.sealing_days.description": "Un bloc de sol saturé contre de l'eau immobile se colmate en environ ce nombre de jours de jeu : il garde son aspect, mais l'humidité le traverse comme de l'argile (fonds de lacs). 0 = jamais",
+	"ocwo.debug.block.sealed": "Colmaté : l'humidité passe comme dans l'argile (fond de lac)",
+	"ocwo.debug.res.sealed": "OCWO sol regardé : %s",
+	"ocwo.debug.res.sealed.yes": "colmaté (l'humidité passe comme dans l'argile)",
+	"ocwo.debug.res.sealed.no": "non colmaté"
 }

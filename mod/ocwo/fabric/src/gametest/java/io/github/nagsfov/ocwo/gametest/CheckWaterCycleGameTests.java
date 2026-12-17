@@ -95,4 +95,158 @@ public class CheckWaterCycleGameTests {
 			h.succeed();
 		});
 	}
+
+	/**
+	 * Rule 6. A pool of water (put by a player: its bed is not sealed by the generation) behind a gravel wall, an empty
+	 * chamber on the other side. The wall saturates and leaks into the chamber; saturated against still water, its
+	 * blocks seal themselves (sealing in about 0.005 day here) and let water through like clay: the leak slows down.
+	 * Every tick: water + moisture + evaporation constant.
+	 */
+	@GameTest(environment = "ocwo-gametest:cycle_sealing", maxTicks = 1800, padding = 32)
+	public void piercedLakeBankSeals(GameTestHelper h) {
+		final int X1 = 10, Y1 = 7, Z1 = 6;
+		ServerLevel level = h.getLevel();
+		BlockState obs = Blocks.OBSIDIAN.defaultBlockState();
+		for (int x = 0; x <= X1; x++)
+			for (int z = 0; z <= Z1; z++)
+				for (int y = 0; y <= Y1; y++) {
+					boolean inside = x >= 1 && x < X1 && z >= 1 && z < Z1 && y >= 1 && y < Y1;
+					BlockState s = obs;
+					if (inside && x <= 4) s = y <= 5 ? Blocks.WATER.defaultBlockState() : Blocks.AIR.defaultBlockState();
+					else if (inside && x == 5) s = y <= 5 ? Blocks.GRAVEL.defaultBlockState() : obs;
+					else if (inside) s = Blocks.AIR.defaultBlockState();
+					level.setBlock(h.absolutePos(new BlockPos(x, y, z)), s, 2);
+				}
+		var moisture = CustomFluidTicks.get(level).moisture();
+		long[] start = {-1}, early = {0}, late = {0}, sealed0 = {0};
+		h.onEachTick(() -> {
+			if (start[0] < 0) return;
+			long now = WaterCount.units(h, 0, 0, 0, X1, Y1, Z1);
+			if (now != start[0]) h.fail("water not conserved (units): " + start[0] + " -> " + now + " at tick " + h.getTick());
+		});
+		h.runAfterDelay(1, () -> {
+			start[0] = WaterCount.units(h, 0, 0, 0, X1, Y1, Z1);
+			sealed0[0] = MoistureSimulation.sealedByTicks;
+			for (int z = 1; z < Z1; z++)
+				for (int y = 1; y <= 5; y++) {
+					BlockPos p = h.absolutePos(new BlockPos(5, y, z));
+					if (moisture.isSealed(p)) h.fail("a wall block against a pool put by a player is sealed from the start at " + y + " " + z);
+				}
+		});
+		h.runAfterDelay(20, () -> early[0] = chamber(h, X1, Z1));
+		h.runAfterDelay(420, () -> early[0] = chamber(h, X1, Z1) - early[0]);
+		h.runAfterDelay(1200, () -> late[0] = chamber(h, X1, Z1));
+		h.runAfterDelay(1600, () -> {
+			late[0] = chamber(h, X1, Z1) - late[0];
+			int sealed = 0;
+			for (int z = 1; z < Z1; z++)
+				for (int y = 1; y <= 5; y++) if (moisture.isSealed(h.absolutePos(new BlockPos(5, y, z)))) sealed++;
+			System.out.println("[OCWO-TEST] sealing: " + sealed + " of 25 wall blocks sealed (" + (MoistureSimulation.sealedByTicks - sealed0[0])
+					+ " by the random ticks), leak " + early[0] + " levels in 400 ticks at first, " + late[0] + " at the end");
+			if (sealed < 8) h.fail("only " + sealed + " of the 25 wall blocks sealed");
+			if (early[0] < 10) h.fail("the wall barely leaked at first (" + early[0] + " levels): nothing to compare");
+			if (late[0] * 2 > early[0]) h.fail("the leak did not slow down: " + early[0] + " then " + late[0] + " levels in 400 ticks");
+			// the flag goes with the block: kept by a change of state, gone when the block is replaced
+			BlockPos w = h.absolutePos(new BlockPos(5, 1, 3));
+			if (moisture.isSealed(w)) {
+				level.setBlock(w, Blocks.GRAVEL.defaultBlockState(), 2);
+				if (!moisture.isSealed(w)) h.fail("the flag was lost without a change of block");
+				level.setBlock(w, Blocks.SAND.defaultBlockState(), 2);
+				if (moisture.isSealed(w)) h.fail("the flag stayed after the block was replaced");
+			}
+			h.succeed();
+		});
+	}
+
+	/** Water in the chamber (x 6..9), in levels. */
+	private static long chamber(GameTestHelper h, int x1, int z1) {
+		long sum = 0;
+		for (int x = 6; x < x1; x++)
+			for (int z = 1; z < z1; z++)
+				for (int y = 1; y <= 6; y++) sum += WaterCount.liquidLevels(h, new BlockPos(x, y, z));
+		return sum;
+	}
+
+	/**
+	 * Rules 6 and 7. A lake of the generation (natural water, written straight into the chunk) in a gravel bed, its top
+	 * layer half full, the bed one block higher than the water; the lake is woken (a player is near). Its bed is sealed
+	 * by the generation; the bed soaks up the lake slowly and saturates; the top of the bed could only seep back into
+	 * the lake, at its own height: no source is born (at least one block lower, never into water already there), and
+	 * the moisture transfers die down. Every tick: water + moisture + evaporation constant.
+	 */
+	@GameTest(environment = "ocwo-gametest:cycle_bank", maxTicks = 4000, padding = 32)
+	public void lakeBedRestsWithoutASourceLoop(GameTestHelper h) {
+		final int X1 = 10, Y1 = 7, Z1 = 8;
+		ServerLevel level = h.getLevel();
+		BlockState obs = Blocks.OBSIDIAN.defaultBlockState();
+		for (int x = 0; x <= X1; x++)
+			for (int z = 0; z <= Z1; z++)
+				for (int y = 0; y <= Y1; y++) {
+					BlockPos p = h.absolutePos(new BlockPos(x, y, z));
+					boolean bed = x >= 1 && x < X1 && z >= 1 && z < Z1 && y >= 1 && y <= 5;
+					boolean lake = x >= 2 && x < X1 - 1 && z >= 2 && z < Z1 - 1 && y >= 2 && y <= 5;
+					BlockState s = obs;
+					if (lake) s = y == 5 ? Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 4)
+							: Blocks.WATER.defaultBlockState();
+					else if (bed) s = Blocks.GRAVEL.defaultBlockState();
+					else if (x >= 1 && x < X1 && z >= 1 && z < Z1 && y >= 6) s = Blocks.AIR.defaultBlockState();
+					level.getChunkAt(p).setBlockState(p, s, 0); // like the generation
+				}
+		var moisture = CustomFluidTicks.get(level).moisture();
+		long[] start = {-1}, seeps0 = {0}, rest = {-1}, first = {0}, last = {0};
+		h.onEachTick(() -> {
+			if (start[0] < 0) return;
+			long now = WaterCount.units(h, 0, 0, 0, X1, Y1, Z1);
+			if (now != start[0]) h.fail("water not conserved (units): " + start[0] + " -> " + now + " at tick " + h.getTick());
+		});
+		h.runAfterDelay(1, () -> {
+			// the banks of a lake of the generation are sealed
+			if (!moisture.isSealed(h.absolutePos(new BlockPos(1, 3, 4)))) h.fail("the bank of the lake is not sealed by the generation");
+			if (!moisture.isSealed(h.absolutePos(new BlockPos(4, 1, 4)))) h.fail("the bed of the lake is not sealed by the generation");
+			// a player comes: the lake wakes up, its bed joins the simulation
+			for (int x = 1; x < X1; x++)
+				for (int z = 1; z < Z1; z++)
+					for (int y = 1; y <= 5; y++) {
+						BlockPos p = h.absolutePos(new BlockPos(x, y, z));
+						io.github.nagsfov.ocwo.fluids.WaterRest.wake(level, p);
+						moisture.activate(p);
+					}
+			start[0] = WaterCount.units(h, 0, 0, 0, X1, Y1, Z1);
+			seeps0[0] = MoistureSimulation.sourceSeeps;
+			first[0] = WaterCount.transferred(h, 0, 0, 0, X1, Y1, Z1);
+		});
+		h.runAfterDelay(801, () -> first[0] = WaterCount.transferred(h, 0, 0, 0, X1, Y1, Z1) - first[0]);
+		h.runAfterDelay(3000, () -> {
+			rest[0] = moistureOf(h, X1, Z1);
+			last[0] = WaterCount.transferred(h, 0, 0, 0, X1, Y1, Z1);
+		});
+		h.runAfterDelay(3800, () -> {
+			long seeps = MoistureSimulation.sourceSeeps - seeps0[0];
+			long m = moistureOf(h, X1, Z1);
+			last[0] = WaterCount.transferred(h, 0, 0, 0, X1, Y1, Z1) - last[0];
+			int saturated = 0;
+			int cap = io.github.nagsfov.ocwo.moisture.MoistureData.get(Blocks.GRAVEL.defaultBlockState()).capacity();
+			for (int z = 1; z < Z1; z++)
+				for (int y = 1; y <= 5; y++) if (WaterCount.moisture(h, new BlockPos(1, y, z)) >= cap) saturated++;
+			System.out.println("[OCWO-TEST] lake bed: " + seeps + " levels came out of sources, bed moisture " + rest[0] + " -> " + m
+					+ " units in the last 800 ticks, " + saturated + " blocks of the west bank saturated, moisture transfers "
+					+ first[0] + " units in the first 800 ticks, " + last[0] + " in the last 800");
+			if (seeps > 0) h.fail(seeps + " levels came out of sources: the bed seeps back into its lake");
+			if (last[0] * 3 > first[0]) h.fail("the bed is not coming to rest: " + first[0] + " units moved in the first 800 ticks, " + last[0] + " in the last 800");
+			for (int x = 1; x < X1; x++)
+				for (int z = 1; z < Z1; z++)
+					if (WaterCount.liquidLevels(h, new BlockPos(x, 6, z)) > 0) h.fail("water above the bed at " + x + " 6 " + z);
+			if (saturated == 0) h.fail("the bed never soaked up the lake");
+			h.succeed();
+		});
+	}
+
+	/** Moisture of the gravel bed (x 1..9, y 1..5), in units. */
+	private static long moistureOf(GameTestHelper h, int x1, int z1) {
+		long sum = 0;
+		for (int x = 1; x < x1; x++)
+			for (int z = 1; z < z1; z++)
+				for (int y = 1; y <= 5; y++) sum += WaterCount.moisture(h, new BlockPos(x, y, z));
+		return sum;
+	}
 }

@@ -38,6 +38,10 @@ public class OcwoFluidGameRules {
 	public static final GameRule<Integer> RESERVOIR_MIN_BLOCKS = enabled()
 			? Services.PLATFORM.registerIntRule("reservoir_min_blocks", 8, 0, 1_000_000) : null;
 
+	/** In-game days for a saturated block of soil against still water to seal (07 rule 6); 0 = never. */
+	public static final GameRule<Double> SEALING_DAYS = enabled()
+			? Services.PLATFORM.registerDoubleRule("sealing_days", 3.0, 0D, 1000D) : null;
+
 	/** Sponges dry slowly in the open in hot, dry biomes (to the clouds). */
 	public static final GameRule<Boolean> SPONGE_DRYING = enabled()
 			? Services.PLATFORM.registerBooleanRule("sponge_drying", true) : null;

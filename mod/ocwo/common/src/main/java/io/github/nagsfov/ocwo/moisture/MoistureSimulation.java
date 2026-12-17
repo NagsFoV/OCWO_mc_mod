@@ -134,6 +134,9 @@ public final class MoistureSimulation {
 		layer.ensure(chunk, pos, k -> {
 			m.set(bx | (k & 15), by | (k >> 8), bz | ((k >> 4) & 15));
 			return equilibrium(m, chunk.getBlockState(m));
+		}, k -> {
+			m.set(bx | (k & 15), by | (k >> 8), bz | ((k >> 4) & 15));
+			return generationSealed(m, chunk.getBlockState(m));
 		});
 		chunk.markUnsaved();
 	}
@@ -238,6 +241,8 @@ public final class MoistureSimulation {
 			}
 		}
 		setUnits(pos, h);
+		// the sealed flag belongs to the block: mined, replaced or moved, it is gone (the item does not keep it)
+		Services.PLATFORM.getOrCreateMoistureLayer(chunk).setSealed(chunk, pos, false);
 		activateAround(pos);
 		// a plain sponge that went away: its water goes into the item it drops, or back around it (not when a piston moves it)
 		if (gone && io.github.nagsfov.ocwo.sponge.OcwoSponges.isSponge(oldState)) {
@@ -388,6 +393,8 @@ public final class MoistureSimulation {
 			setUnits(pos, h);
 		}
 		if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, pos)) return stepWaterTable(pos, state, props);
+		boolean sealed = isSealed(pos);
+		if (!sealed && h >= cap && ground(props, state)) sealed = maybeSeal(pos);
 		int start = h;
 		boolean supply = false;
 		boolean waterAround = false;
@@ -401,7 +408,7 @@ public final class MoistureSimulation {
 			if (io.github.nagsfov.ocwo.fluids.WaterRest.isInert(level, n)) continue; // water at rest is not absorbed
 			waterAround = true;
 			if (d != Direction.DOWN) supply = true;
-			int perm = props.permeability(state, d);
+			int perm = perm(pos, state, props, d);
 			if (perm <= 0 || h + U > cap || random.nextInt(10) >= perm) continue;
 			if (!canTakeWaterFrom(level.getBlockState(n))) continue;
 			if (fs.getType() instanceof FlowingFluid ff && fs.getAmount() > 0) {
@@ -424,7 +431,7 @@ public final class MoistureSimulation {
 			if (d == Direction.DOWN && io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, n)) {
 				// the water table under the sea level (07 rule 1): what soaks into it goes to the zone's reserve, the
 				// block below keeps its moisture; gravity drains a wet block down to about three quarters
-				int perm = Math.min(props.permeability(state, d), np.permeability(ns, d.getOpposite()));
+				int perm = Math.min(perm(pos, state, props, d), perm(n, ns, np, d.getOpposite()));
 				if (perm <= 0) continue;
 				long num = (long) h * c2 - (long) h2 * cap + (long) cap * c2 / 4;
 				if (num <= 0) continue;
@@ -439,7 +446,7 @@ public final class MoistureSimulation {
 				continue;
 			}
 			if (d != Direction.DOWN && h2 >= c2) supply = true;
-			int perm = Math.min(props.permeability(state, d), np.permeability(ns, d.getOpposite()));
+			int perm = Math.min(perm(pos, state, props, d), perm(n, ns, np, d.getOpposite()));
 			if (perm <= 0 || h2 >= c2) continue;
 			// fill ratios compared without division; moving downwards is favoured (gravity)
 			long num = (long) h * c2 - (long) h2 * cap;
@@ -459,7 +466,7 @@ public final class MoistureSimulation {
 		boolean changesWhenSaturated = props.transformTo() != null && props.transformStage().ordinal() <= Moisture.Stage.SATURE.ordinal()
 				&& stage.ordinal() >= props.transformStage().ordinal();
 		if (h > cap || (h >= cap && supply && !props.retains() && !changesWhenSaturated)) {
-			int perm = Math.max(1, props.permeability());
+			int perm = Math.max(1, sealed ? Math.min(props.permeability(), clayPermeability()) : props.permeability());
 			if (h > cap || random.nextInt(10) < perm) {
 				// the water comes out at the outlet of the saturated cluster (zone source, 03 "Sources de zone")
 				for (int tries = 0; tries < 2 && h >= U; tries++) {
@@ -497,6 +504,82 @@ public final class MoistureSimulation {
 			return true;
 		}
 		return h != start || waterAround || (h > 0 && hasPorousNeighbourToFill(pos, state, props, h));
+	}
+
+	// ------------------------------------------------------------------ sealed beds (07 rule 6)
+
+	/** Diagnostics and tests: blocks sealed by the random ticks (since the server started). */
+	public static long sealedByTicks;
+
+	/** Permeability of clay: what a sealed block lets through, on every face (1 if clay holds no data). */
+	public static int clayPermeability() {
+		MoistureProps clay = MoistureData.get(net.minecraft.world.level.block.Blocks.CLAY.defaultBlockState());
+		return clay == null ? 1 : Math.max(1, clay.permeability());
+	}
+
+	/** Permeability of the block at pos through the face d: like clay if it is sealed and more permeable than clay. */
+	private int perm(BlockPos pos, BlockState state, MoistureProps props, Direction d) {
+		int v = props.permeability(state, d);
+		int clay = clayPermeability();
+		return v > clay && isSealed(pos) ? clay : v;
+	}
+
+	/**
+	 * Is the block at pos sealed? Stored with its moisture once its section is simulated; before that, the flag of the
+	 * generation ({@link #generationSealed}).
+	 */
+	public boolean isSealed(BlockPos pos) {
+		if (!level.isLoaded(pos)) return false;
+		LevelChunk chunk = level.getChunkAt(pos);
+		MoistureLayer layer = Services.PLATFORM.getMoistureLayer(chunk);
+		if (layer != null && layer.has(chunk, pos)) return layer.isSealed(chunk, pos);
+		return generationSealed(pos, level.getBlockState(pos));
+	}
+
+	/**
+	 * Sealed at the generation: soil (moist ground) above the sea level that touches water of the generation (a lake
+	 * bed or bank). A pure function of the terrain, like the generation moisture.
+	 */
+	public boolean generationSealed(BlockPos pos, BlockState state) {
+		MoistureProps p = MoistureData.get(state);
+		if (!ground(p, state) || io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, pos)) return false;
+		BlockPos.MutableBlockPos n = new BlockPos.MutableBlockPos();
+		for (Direction d : Direction.values()) {
+			n.setWithOffset(pos, d);
+			if (!level.isLoaded(n)) continue;
+			if (isWater(level.getFluidState(n)) && io.github.nagsfov.ocwo.fluids.WaterRest.isNatural(level, n)) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * A saturated block of soil against still water (a full water block, not falling) seals itself, with a chance per
+	 * step such that it takes {@code ocwo:sealing_days} in-game days on average. Returns true if it is sealed now.
+	 */
+	private boolean maybeSeal(BlockPos pos) {
+		double days = OcwoFluidGameRules.SEALING_DAYS == null ? 3.0 : level.getGameRules().get(OcwoFluidGameRules.SEALING_DAYS);
+		if (days <= 0) return false;
+		boolean still = false;
+		for (Direction d : Direction.values()) {
+			BlockPos n = pos.relative(d);
+			if (!level.isLoaded(n)) continue;
+			FluidState fs = level.getFluidState(n);
+			if (isWater(fs) && fs.getAmount() >= FluidUtils.MAX_LEVEL && !PressureFalling.is(fs)) {
+				still = true;
+				break;
+			}
+		}
+		if (!still) return false;
+		int n = OcwoFluidGameRules.MOISTURE_RANDOM_TICKS == null ? 3 : level.getGameRules().get(OcwoFluidGameRules.MOISTURE_RANDOM_TICKS);
+		if (n <= 0) return false;
+		// each block of a section is stepped every 4096 / n ticks on average
+		double chance = 4096.0 / (n * days * 24000.0);
+		if (level.getRandom().nextDouble() >= chance) return false;
+		LevelChunk chunk = level.getChunkAt(pos);
+		Services.PLATFORM.getOrCreateMoistureLayer(chunk).setSealed(chunk, pos, true);
+		chunk.markUnsaved();
+		sealedByTicks++;
+		return true;
 	}
 
 	/** Diagnostics and tests: units that soaked into the water table, to the zones' reserves (07 rule 1). */
@@ -553,7 +636,7 @@ public final class MoistureSimulation {
 			BlockState ns = level.getBlockState(n);
 			MoistureProps np = MoistureData.get(ns);
 			if (!ground(np, ns)) continue;
-			if (Math.min(props.permeability(state, d), np.permeability(ns, d.getOpposite())) <= 0) continue;
+			if (Math.min(perm(pos, state, props, d), perm(n, ns, np, d.getOpposite())) <= 0) continue;
 			int h2 = units(n);
 			long num = (long) h * np.capacity() - (long) h2 * props.capacity();
 			if (d == Direction.DOWN) num += (long) props.capacity() * np.capacity() / 4;
@@ -696,7 +779,7 @@ public final class MoistureSimulation {
 			for (Direction d : SEEP_DIRS) {
 				BlockPos n = c.relative(d);
 				// at least one block lower than the seeping block (07 rule 7)
-				if (n.getY() >= start.getY() || cp.permeability(cs, d) <= 0) continue;
+				if (n.getY() >= start.getY() || perm(c, cs, cp, d) <= 0) continue;
 				if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, n)) continue; // no source under the sea level
 				if ((best == null || n.getY() < best.getY()) && canTakeNewSource(n)) best = n;
 			}
@@ -708,7 +791,7 @@ public final class MoistureSimulation {
 				MoistureProps np = MoistureData.get(ns);
 				if (!ground(np, ns) || units(n) < np.capacity()) continue;
 				if (io.github.nagsfov.ocwo.cycle.WaterCycle.belowSea(level, n)) continue; // the water table makes no source
-				if (Math.min(cp.permeability(cs, d), np.permeability(ns, d.getOpposite())) <= 0) continue;
+				if (Math.min(perm(c, cs, cp, d), perm(n, ns, np, d.getOpposite())) <= 0) continue;
 				seen.add(n.asLong());
 				queue.add(n);
 			}
