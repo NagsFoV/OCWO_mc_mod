@@ -68,6 +68,7 @@ public class GenerationGameTests {
 				}
 				if (all) {
 					report(label + ", flight of " + ROWS * ROW + " chunks", times, t, System.nanoTime() - wallStart[0]);
+					if (OcwoBootConfig.INSTANCE.isFluidPhysicsEnabled()) reservoirs(level);
 					next(h, phase, phaseStart, wallStart, times, level);
 				}
 			} else if (phase[0] == 1 && t >= SETTLE) {
@@ -104,6 +105,29 @@ public class GenerationGameTests {
 		for (int z = 0; z < ROW; z++)
 			if (level.getChunkSource().getChunkNow(CX0 + row, CZ0 + z) == null) return false;
 		return true;
+	}
+
+	/** The large reservoirs (07 rule 2) found by the flight: chunk summaries, their cost, sizes. */
+	private static void reservoirs(ServerLevel level) {
+		var index = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.get(level);
+		int[] sizes = index.surfaces();
+		java.util.Arrays.sort(sizes);
+		int[] limits = {16, 64, 256, 1024, 4096, 16384};
+		StringBuilder by = new StringBuilder();
+		for (int lim : limits) {
+			int n = 0;
+			for (int v : sizes) if (v >= lim) n++;
+			by.append(" >=").append(lim).append(": ").append(n);
+		}
+		int open = 0;
+		for (var r : index.all()) if (!r.closed()) open++;
+		StringBuilder top = new StringBuilder();
+		for (int i = sizes.length - 1; i >= Math.max(0, sizes.length - 8); i--) top.append(sizes[i]).append(' ');
+		System.out.println(String.format(Locale.ROOT,
+				"[OCWO-TEST] reservoirs: %d chunks summarized in %.1f ms (%.3f ms each), %d chunks with surface water, %d reservoirs (%d open);%s; largest %s",
+				io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.summarized, io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.summaryNanos / 1e6,
+				io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.summarized == 0 ? 0 : io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.summaryNanos / 1e6 / io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.summarized,
+				index.summaryCount(), sizes.length, open, by, top.toString().trim()));
 	}
 
 	private static void report(String what, List<Long> times, long ticks, long wallNanos) {
