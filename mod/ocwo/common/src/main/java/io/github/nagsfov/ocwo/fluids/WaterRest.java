@@ -112,6 +112,7 @@ public final class WaterRest {
 	 * water, a new chunk near a player would already count as inhabited and have its moving water woken.
 	 */
 	public static void onChunkPromoted(ServerLevel level, LevelChunk c) {
+		io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.onChunkPromoted(level, c);
 		if (!enabled(level)) return;
 		WakeLayer layer = layer(level, c);
 		if (layer.fresh) {

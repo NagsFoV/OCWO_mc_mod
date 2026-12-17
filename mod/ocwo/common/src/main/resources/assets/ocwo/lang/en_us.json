@@ -100,5 +100,15 @@
 	"ocwo.debug.res.sealed.yes": "sealed (moisture goes through like clay)",
 	"ocwo.debug.res.sealed.no": "not sealed",
 	"gamerule.ocwo.geothermal_rate": "Geothermal rate (units per second)",
-	"gamerule.ocwo.geothermal_rate.description": "Units of each zone's deep reserve that the heat of the depths sends up to its clouds every second (16 units = 1 water level). 0 = none"
+	"gamerule.ocwo.geothermal_rate.description": "Units of each zone's deep reserve that the heat of the depths sends up to its clouds every second (16 units = 1 water level). 0 = none",
+	"gamerule.ocwo.reservoir_min_surface": "Smallest large reservoir",
+	"gamerule.ocwo.reservoir_min_surface.description": "Seas and lakes with at least this many surface blocks are managed as a whole, loaded or not: one stock of water, the level goes up or down all at once. 0 = every one",
+	"gamerule.ocwo.sea_evaporation": "Sea evaporation",
+	"gamerule.ocwo.sea_evaporation.description": "Water a sea at its original level sends up to the clouds out of its surplus, in units per 100 surface blocks and per second (temperate biome; more when hot, none under rain)",
+	"ocwo.debug.res.large": "OCWO large reservoir: %s surface blocks in %s chunks, %s, stock %s levels, level %s, %s",
+	"ocwo.debug.res.large.none": "OCWO large reservoir: none here",
+	"ocwo.debug.res.large.closed": "closed",
+	"ocwo.debug.res.large.open": "open",
+	"ocwo.debug.res.large.big": "managed as a whole",
+	"ocwo.debug.res.large.small": "too small (ordinary water)"
 }

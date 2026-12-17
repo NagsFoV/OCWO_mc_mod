@@ -396,6 +396,14 @@ public final class OcwoDebug {
 				case NO_SURFACE -> out.add(line("ocwo.debug.res.body.no_surface"));
 				case NONE -> out.add(line("ocwo.debug.res.body.changed"));
 			}
+			// the large reservoir (sea or lake managed as a whole, 07 rules 2 to 5)
+			var large = io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.get(level).reservoirOf(wp);
+			if (large == null) out.add(line("ocwo.debug.res.large.none"));
+			else out.add(line("ocwo.debug.res.large", large.surface(), large.chunks(),
+					key(large.closed() ? "ocwo.debug.res.large.closed" : "ocwo.debug.res.large.open"),
+					String.format(Locale.ROOT, "%+.2f", large.stock() / (double) io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.U),
+					String.format(Locale.ROOT, "%+d", large.levelOffset()),
+					large.surface() >= io.github.nagsfov.ocwo.cycle.SurfaceReservoirs.minSurface(level) ? key("ocwo.debug.res.large.big") : key("ocwo.debug.res.large.small")));
 		}
 		// the zone of the player
 		BlockPos at = player.blockPosition();

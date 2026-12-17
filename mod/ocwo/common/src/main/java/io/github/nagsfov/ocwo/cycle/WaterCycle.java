@@ -39,4 +39,13 @@ public final class WaterCycle {
 	public static boolean belowSea(Level level, BlockPos pos) {
 		return pos.getY() < seaLevel(level, pos.getX(), pos.getZ());
 	}
+
+	/**
+	 * Heat of a biome for evaporation: 1 in a temperate biome (base temperature 0.8, with rain or snow), from 0.5 in
+	 * cold biomes up to 1.75 in hot ones, doubled where it never rains (3.5 in deserts).
+	 */
+	public static double heat(net.minecraft.world.level.biome.Biome biome) {
+		double t = Math.max(0.5, Math.min(1.75, 0.5 + biome.getBaseTemperature() * 0.625));
+		return t * (biome.hasPrecipitation() ? 1.0 : 2.0);
+	}
 }

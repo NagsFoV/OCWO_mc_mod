@@ -57,12 +57,18 @@ public class CheckZoneSourceGameTests {
 			// the first water in the chamber: at its bottom, out of an outlet the zone recorded next to the wall
 			first[0] = true;
 			if (high > 0) h.fail("the first water came out above the bottom of the chamber (" + high + " levels above, " + low + " at the bottom)");
+			// the zone of the wet block records it (the wall can cross a zone border: every zone of the wall)
 			boolean recorded = false;
-			for (long p : WaterReserves.get(level).sourcesOf(zone)) {
-				BlockPos rel = BlockPos.of(p).subtract(h.absolutePos(BlockPos.ZERO));
-				if (rel.getX() == 5 && rel.getY() == 1) recorded = true;
-			}
-			if (!recorded) h.fail("no source recorded at the bottom of the wall: " + WaterReserves.get(level).sourcesOf(zone));
+			java.util.List<Long> all = new java.util.ArrayList<>();
+			java.util.Set<Long> zones = new java.util.LinkedHashSet<>();
+			for (int z = 1; z <= Z1 - 1; z++) zones.add(WaterReserves.zone(h.absolutePos(new BlockPos(4, 1, z))));
+			for (long zn : zones)
+				for (long p : WaterReserves.get(level).sourcesOf(zn)) {
+					all.add(p);
+					BlockPos rel = BlockPos.of(p).subtract(h.absolutePos(BlockPos.ZERO));
+					if (rel.getX() == 5 && rel.getY() == 1) recorded = true;
+				}
+			if (!recorded) h.fail("no source recorded at the bottom of the wall: " + all);
 		});
 		h.runAfterDelay(1, () -> {
 			start[0] = WaterCount.units(h, 0, 0, 0, X1, Y1, Z1);

@@ -87,5 +87,15 @@
 	"ocwo.debug.res.sealed.yes": "colmaté (l'humidité passe comme dans l'argile)",
 	"ocwo.debug.res.sealed.no": "non colmaté",
 	"gamerule.ocwo.geothermal_rate": "Débit géothermique (unités par seconde)",
-	"gamerule.ocwo.geothermal_rate.description": "Unités de la réserve profonde de chaque zone que la chaleur des profondeurs fait monter à ses nuages chaque seconde (16 unités = 1 niveau d'eau). 0 = rien"
+	"gamerule.ocwo.geothermal_rate.description": "Unités de la réserve profonde de chaque zone que la chaleur des profondeurs fait monter à ses nuages chaque seconde (16 unités = 1 niveau d'eau). 0 = rien",
+	"gamerule.ocwo.reservoir_min_surface": "Plus petit grand réservoir",
+	"gamerule.ocwo.reservoir_min_surface.description": "Les mers et lacs d'au moins ce nombre de blocs de surface sont gérés d'un seul tenant, chargés ou non : un seul stock d'eau, le niveau monte ou descend d'un coup. 0 = tous",
+	"gamerule.ocwo.sea_evaporation": "Évaporation de la mer",
+	"gamerule.ocwo.sea_evaporation.description": "Eau qu'une mer à son niveau d'origine envoie aux nuages sur son surplus, en unités par 100 blocs de surface et par seconde (biome tempéré ; plus quand il fait chaud, rien sous la pluie)",
+	"ocwo.debug.res.large": "OCWO grand réservoir : %s blocs de surface sur %s chunks, %s, stock %s niveaux, niveau %s, %s",
+	"ocwo.debug.res.large.none": "OCWO grand réservoir : aucun ici",
+	"ocwo.debug.res.large.closed": "fermé",
+	"ocwo.debug.res.large.open": "ouvert",
+	"ocwo.debug.res.large.big": "géré d'un seul tenant",
+	"ocwo.debug.res.large.small": "trop petit (eau ordinaire)"
 }

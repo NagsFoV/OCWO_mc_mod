@@ -46,6 +46,14 @@ public class OcwoFluidGameRules {
 	public static final GameRule<Integer> GEOTHERMAL_RATE = enabled()
 			? Services.PLATFORM.registerIntRule("geothermal_rate", 1, 0, 1_000_000) : null;
 
+	/** Smallest large reservoir (sea or lake managed as a whole, 07 rules 2 to 5), in surface blocks; 0 = none. */
+	public static final GameRule<Integer> RESERVOIR_MIN_SURFACE = enabled()
+			? Services.PLATFORM.registerIntRule("reservoir_min_surface", 1024, 0, 1_000_000_000) : null;
+
+	/** Evaporation of the surplus of the sea at its original level (07 rule 4): units per 100 surface blocks per second, temperate biome. */
+	public static final GameRule<Integer> SEA_EVAPORATION = enabled()
+			? Services.PLATFORM.registerIntRule("sea_evaporation", 4, 0, 1_000_000) : null;
+
 	/** Sponges dry slowly in the open in hot, dry biomes (to the clouds). */
 	public static final GameRule<Boolean> SPONGE_DRYING = enabled()
 			? Services.PLATFORM.registerBooleanRule("sponge_drying", true) : null;

@@ -101,6 +101,13 @@ public final class WaterReserves extends SavedData {
 		setDirty();
 	}
 
+	/** Adds units (or takes them, below zero if need be: a debt of the ground) to the reserve of the zone of pos. */
+	public void addUnits(ServerLevel level, BlockPos pos, long units) {
+		if (units == 0) return;
+		reserves.put(zone(pos), reserveUnits(level, pos) + units);
+		setDirty();
+	}
+
 	/** Clouds of the zone of pos, in units. */
 	public long clouds(BlockPos pos) {
 		return clouds.get(zone(pos));

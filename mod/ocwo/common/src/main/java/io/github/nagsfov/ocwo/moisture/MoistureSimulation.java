@@ -93,9 +93,7 @@ public final class MoistureSimulation {
 	 * 1.75 in hot ones (2.0), doubled where it never rains: 3.5 in deserts.
 	 */
 	public double evaporationFactor(BlockPos pos) {
-		var biome = level.getBiome(pos).value();
-		double t = Math.max(0.5, Math.min(1.75, 0.5 + biome.getBaseTemperature() * 0.625));
-		return t * (biome.hasPrecipitation() ? 1.0 : 2.0);
+		return io.github.nagsfov.ocwo.cycle.WaterCycle.heat(level.getBiome(pos).value());
 	}
 
 	/** Blocks stepped by the random ticks during the last tick. */

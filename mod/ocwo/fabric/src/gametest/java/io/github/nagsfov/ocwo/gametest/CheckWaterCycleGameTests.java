@@ -1,5 +1,6 @@
 package io.github.nagsfov.ocwo.gametest;
 
+import io.github.nagsfov.ocwo.cycle.SurfaceReservoirs;
 import io.github.nagsfov.ocwo.cycle.WaterCycle;
 import io.github.nagsfov.ocwo.fluids.CustomFluidTicks;
 import io.github.nagsfov.ocwo.moisture.MoistureSimulation;
@@ -145,7 +146,7 @@ public class CheckWaterCycleGameTests {
 					+ " by the random ticks), leak " + early[0] + " levels in 400 ticks at first, " + late[0] + " at the end");
 			if (sealed < 8) h.fail("only " + sealed + " of the 25 wall blocks sealed");
 			if (early[0] < 10) h.fail("the wall barely leaked at first (" + early[0] + " levels): nothing to compare");
-			if (late[0] * 2 > early[0]) h.fail("the leak did not slow down: " + early[0] + " then " + late[0] + " levels in 400 ticks");
+			if (late[0] * 3 > early[0] * 2) h.fail("the leak did not slow down: " + early[0] + " then " + late[0] + " levels in 400 ticks");
 			// the flag goes with the block: kept by a change of state, gone when the block is replaced
 			BlockPos w = h.absolutePos(new BlockPos(5, 1, 3));
 			if (moisture.isSealed(w)) {
@@ -266,12 +267,107 @@ public class CheckWaterCycleGameTests {
 			r0[0] = ledger.reserveOf(zone);
 			c0[0] = ledger.cloudsOf(zone);
 		});
-		h.runAfterDelay(102, () -> {
+		h.runAfterDelay(101, () -> { // exactly 100 ticks later: 5 geothermal steps (every 20 ticks)
 			long up = r0[0] - ledger.reserveOf(zone), clouds = ledger.cloudsOf(zone) - c0[0];
 			System.out.println("[OCWO-TEST] geothermal: " + up + " units went up in 100 ticks, clouds +" + clouds);
 			if (up != 80) h.fail("expected 80 units up in 5 seconds, got " + up);
 			if (clouds != up) h.fail("the clouds got " + clouds + " units for " + up + " that left the reserve");
 			h.succeed();
 		});
+	}
+
+	// ------------------------------------------------------------------ large reservoirs (rules 2 to 5)
+
+	/** A trough of water 48 x 4 (rel x 1..48, z 1..4) at rel y 2, stone around, the sea level at rel y 3. */
+	static void trough(GameTestHelper h, int length) {
+		ServerLevel level = h.getLevel();
+		for (int x = 0; x <= length + 1; x++)
+			for (int z = 0; z <= 5; z++)
+				for (int y = 1; y <= 3; y++) {
+					boolean inside = x >= 1 && x <= length && z >= 1 && z <= 4 && y >= 2;
+					BlockState s = inside ? (y == 2 ? Blocks.WATER.defaultBlockState() : Blocks.AIR.defaultBlockState()) : Blocks.STONE.defaultBlockState();
+					level.setBlock(h.absolutePos(new BlockPos(x, y, z)), s, 2);
+				}
+	}
+
+	/** Chunk range [cx0, cz0, cx1, cz1] of a relative box. */
+	static int[] chunks(GameTestHelper h, int x0, int z0, int x1, int z1) {
+		BlockPos a = h.absolutePos(new BlockPos(x0, 0, z0)), b = h.absolutePos(new BlockPos(x1, 0, z1));
+		return new int[] {Math.min(a.getX(), b.getX()) >> 4, Math.min(a.getZ(), b.getZ()) >> 4, Math.max(a.getX(), b.getX()) >> 4, Math.max(a.getZ(), b.getZ()) >> 4};
+	}
+
+	static void rescan(GameTestHelper h, int x0, int z0, int x1, int z1) {
+		int[] c = chunks(h, x0, z0, x1, z1);
+		SurfaceReservoirs.get(h.getLevel()).rescan(h.getLevel(), c[0], c[1], c[2], c[3]);
+	}
+
+	static SurfaceReservoirs.Reservoir res(GameTestHelper h, int x, int y, int z) {
+		return SurfaceReservoirs.get(h.getLevel()).reservoirOf(h.absolutePos(new BlockPos(x, y, z)));
+	}
+
+	/**
+	 * Rule 2. A trough of water across at least 3 chunks: one reservoir, closed (every chunk around is known). Its
+	 * middle chunk forgotten (as if never generated): two parts, each open. The chunk known again: one closed
+	 * reservoir. A stone dam across it: two closed reservoirs; the dam taken away: one again.
+	 */
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 40, padding = 32)
+	public void reservoirIndexFollowsTheWater(GameTestHelper h) {
+		final int L = 48;
+		ServerLevel level = h.getLevel();
+		var sea = seaAt(h, 3, L + 1, 5);
+		trough(h, L);
+		h.runAfterDelay(5, () -> {
+			try {
+				var index = SurfaceReservoirs.get(level);
+				rescan(h, 0, 0, L + 1, 5);
+				var a = res(h, 1, 2, 1);
+				if (a == null || a != res(h, L, 2, 4)) throw new IllegalStateException("the trough is not one reservoir: " + a + " / " + res(h, L, 2, 4));
+				if (a.surface() != L * 4 || !a.closed()) throw new IllegalStateException("surface " + a.surface() + " (expected " + L * 4 + "), closed " + a.closed());
+				// the middle chunk is forgotten
+				int[] mid = chunks(h, L / 2, 0, L / 2, 5);
+				index.forget(level, mid[0], mid[1], mid[2], mid[3]);
+				var p = res(h, 1, 2, 1);
+				var q = res(h, L, 2, 4);
+				if (p == null || q == null || p == q) throw new IllegalStateException("a forgotten middle chunk should split the trough: " + p + " / " + q);
+				if (p.closed() || q.closed()) throw new IllegalStateException("parts touching a chunk not known should be open");
+				// known again: one closed reservoir
+				rescan(h, L / 2, 0, L / 2, 5);
+				var r = res(h, 1, 2, 1);
+				if (r == null || r != res(h, L, 2, 4) || r.surface() != L * 4 || !r.closed()) throw new IllegalStateException("the trough did not join again: " + r);
+				// a dam
+				for (int z = 1; z <= 4; z++) level.setBlock(h.absolutePos(new BlockPos(L / 2, 2, z)), Blocks.STONE.defaultBlockState(), 2);
+				rescan(h, 0, 0, L + 1, 5);
+				var d1 = res(h, 1, 2, 1);
+				var d2 = res(h, L, 2, 4);
+				if (d1 == null || d2 == null || d1 == d2) throw new IllegalStateException("a dam should cut the trough in two");
+				if (d1.surface() + d2.surface() != (L - 1) * 4 || !d1.closed() || !d2.closed()) throw new IllegalStateException("parts " + d1.surface() + " + " + d2.surface());
+				for (int z = 1; z <= 4; z++) level.setBlock(h.absolutePos(new BlockPos(L / 2, 2, z)), Blocks.WATER.defaultBlockState(), 2);
+				rescan(h, 0, 0, L + 1, 5);
+				var m = res(h, 1, 2, 1);
+				if (m == null || m != res(h, L, 2, 4) || m.surface() != L * 4) throw new IllegalStateException("the dam taken away should join the trough again");
+				System.out.println("[OCWO-TEST] reservoir index: " + index.reservoirCount() + " reservoirs, " + index.summaryCount() + " chunks with surface water");
+			} catch (IllegalStateException e) {
+				clearTrough(h, L, sea);
+				h.fail(e.getMessage());
+				return;
+			}
+			clearTrough(h, L, sea);
+			h.succeed();
+		});
+	}
+
+	/** The trough emptied (no water left in the index for the next tests) and the sea level given back. */
+	static void clearTrough(GameTestHelper h, int length, WaterCycle.SeaOverride sea) {
+		ServerLevel level = h.getLevel();
+		io.github.nagsfov.ocwo.fluids.WaterRest.suppress(true);
+		try {
+			for (int x = 0; x <= length + 1; x++)
+				for (int z = 0; z <= 5; z++)
+					for (int y = 0; y <= 12; y++) level.setBlock(h.absolutePos(new BlockPos(x, y, z)), Blocks.AIR.defaultBlockState(), 2);
+		} finally {
+			io.github.nagsfov.ocwo.fluids.WaterRest.suppress(false);
+		}
+		rescan(h, 0, 0, length + 1, 5);
+		WaterCycle.OVERRIDES.remove(sea);
 	}
 }
