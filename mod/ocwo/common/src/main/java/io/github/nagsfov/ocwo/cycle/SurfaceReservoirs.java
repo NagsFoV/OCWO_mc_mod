@@ -575,13 +575,46 @@ public final class SurfaceReservoirs extends SavedData {
 	 * building a lake like the generation; commands). Their reservoirs are rebuilt (stocks kept, shared by surface).
 	 */
 	public void rescan(ServerLevel level, int cx0, int cz0, int cx1, int cz1) {
-		for (int cx = cx0; cx <= cx1; cx++)
-			for (int cz = cz0; cz <= cz1; cz++) {
+		rescanBox(level, cx0 << 4, cz0 << 4, (cx1 << 4) + 15, (cz1 << 4) + 15);
+	}
+
+	/**
+	 * The same for the columns of a box of blocks only (x0, z0 to x1, z1): the other columns of its chunks stay as
+	 * they were (tests side by side).
+	 */
+	public void rescanBlocks(ServerLevel level, int x0, int z0, int x1, int z1) {
+		rescanBox(level, x0, z0, x1, z1);
+	}
+
+	private void rescanBox(ServerLevel level, int x0, int z0, int x1, int z1) {
+		for (int cx = x0 >> 4; cx <= x1 >> 4; cx++)
+			for (int cz = z0 >> 4; cz <= z1 >> 4; cz++) {
 				LevelChunk c = level.getChunk(cx, cz);
 				if (c == null) continue;
 				keptUnknown.remove(ChunkPos.pack(cx, cz));
-				if (isKnown(cx, cz)) replace(level, c.getPos().pack(), summarize(level, c, true));
-				else add(level, summarize(level, c, true));
+				Summary fresh = summarize(level, c, true);
+				Summary old = summaries.get(ChunkPos.pack(cx, cz));
+				// columns outside the box: as they were
+				for (Layer l : new ArrayList<>(fresh.layers)) {
+					for (int col = 0; col < 256; col++) {
+						int x = (cx << 4) | (col & 15), z = (cz << 4) | (col >> 4);
+						if (x < x0 || x > x1 || z < z0 || z > z1) l.set(col, false);
+					}
+					if (l.empty()) fresh.layers.remove(l);
+				}
+				if (old != null) for (Layer l : old.layers)
+					for (int col = 0; col < 256; col++) {
+						int x = (cx << 4) | (col & 15), z = (cz << 4) | (col >> 4);
+						if (!l.has(col) || (x >= x0 && x <= x1 && z >= z0 && z <= z1)) continue;
+						addColumn(fresh, l.y, col, l.bottom(col));
+						Layer fl = fresh.layer(l.y);
+						if (l.applied(col) != 0) {
+							if (fl.applied == null) fl.applied = new int[256];
+							fl.applied[col] = l.applied(col);
+						}
+					}
+				if (isKnown(cx, cz)) replace(level, c.getPos().pack(), fresh);
+				else add(level, fresh);
 			}
 	}
 
@@ -1195,9 +1228,8 @@ public final class SurfaceReservoirs extends SavedData {
 		boolean raining = level.isRaining();
 		for (Reservoir r : reservoirs.values()) {
 			if (r.stock <= 0 || r.lv != 0 || r.surface < min || r.nodes.isEmpty()) continue;
-			Node first = r.nodes.get(0);
-			int cx = ChunkPos.getX(first.summary.chunk), cz = ChunkPos.getZ(first.summary.chunk);
-			if (r.y0 != WaterCycle.seaLevel(level, (cx << 4) + 8, (cz << 4) + 8) - 1) continue; // a lake: it keeps its water
+			BlockPos col = anyColumn(r);
+			if (col == null || r.y0 != WaterCycle.seaLevel(level, col.getX(), col.getZ()) - 1) continue; // a lake: it keeps its water
 			for (Node n : r.nodes) {
 				if (r.stock <= 0) break;
 				if (raining && n.summary.precipitation) continue;

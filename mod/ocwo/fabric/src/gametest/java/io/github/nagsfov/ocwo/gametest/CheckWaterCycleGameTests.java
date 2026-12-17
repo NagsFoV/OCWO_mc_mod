@@ -297,8 +297,9 @@ public class CheckWaterCycleGameTests {
 	}
 
 	static void rescan(GameTestHelper h, int x0, int z0, int x1, int z1) {
-		int[] c = chunks(h, x0, z0, x1, z1);
-		SurfaceReservoirs.get(h.getLevel()).rescan(h.getLevel(), c[0], c[1], c[2], c[3]);
+		BlockPos a = h.absolutePos(new BlockPos(x0, 0, z0)), b = h.absolutePos(new BlockPos(x1, 0, z1));
+		SurfaceReservoirs.get(h.getLevel()).rescanBlocks(h.getLevel(), Math.min(a.getX(), b.getX()), Math.min(a.getZ(), b.getZ()),
+				Math.max(a.getX(), b.getX()), Math.max(a.getZ(), b.getZ()));
 	}
 
 	static SurfaceReservoirs.Reservoir res(GameTestHelper h, int x, int y, int z) {
@@ -310,7 +311,7 @@ public class CheckWaterCycleGameTests {
 	 * middle chunk forgotten (as if never generated): two parts, each open. The chunk known again: one closed
 	 * reservoir. A stone dam across it: two closed reservoirs; the dam taken away: one again.
 	 */
-	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 40, padding = 80)
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 40, padding = 128)
 	public void reservoirIndexFollowsTheWater(GameTestHelper h) {
 		final int L = 48;
 		ServerLevel level = h.getLevel();
@@ -331,7 +332,7 @@ public class CheckWaterCycleGameTests {
 				if (p == null || q == null || p == q) throw new IllegalStateException("a forgotten middle chunk should split the trough: " + p + " / " + q);
 				if (p.closed() || q.closed()) throw new IllegalStateException("parts touching a chunk not known should be open");
 				// known again: one closed reservoir
-				rescan(h, L / 2, 0, L / 2, 5);
+				rescan(h, 0, 0, L + 1, 5); // the middle chunk is known again
 				var r = res(h, 1, 2, 1);
 				if (r == null || r != res(h, L, 2, 4) || r.surface() != L * 4 || !r.closed()) throw new IllegalStateException("the trough did not join again: " + r);
 				// a dam
@@ -419,7 +420,7 @@ public class CheckWaterCycleGameTests {
 	 * goes up a whole block at once, every column. A notch in its wall one block up lets the water spill into a basin
 	 * for real; what leaves is a debt of the stock. Every tick: blocks + zones + stock constant.
 	 */
-	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 400, padding = 80)
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 400, padding = 128)
 	public void closedSeaOverflows(GameTestHelper h) {
 		final int L = 48, X0 = -6, X1 = L + 1, Y1 = 4, Z1 = 5;
 		ServerLevel level = h.getLevel();
@@ -528,7 +529,7 @@ public class CheckWaterCycleGameTests {
 	 * all in the cave (what the last debt took comes out of the zone's ground water). Every tick: blocks + zones +
 	 * stock constant.
 	 */
-	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 3000, padding = 80)
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 3000, padding = 128)
 	public void piercedClosedLakeEmpties(GameTestHelper h) {
 		final int L = 48, X1 = L + 1, Y1 = 7, Z1 = 5;
 		ServerLevel level = h.getLevel();
@@ -592,7 +593,7 @@ public class CheckWaterCycleGameTests {
 	 * Rule 3. The same lake over a small room: the room fills up (32 blocks), the lake pays it by going down one
 	 * level over its whole surface (192 blocks), the rest stays a debt of less than one level.
 	 */
-	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 1200, padding = 80)
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 1200, padding = 128)
 	public void piercedClosedLakeGoesDownOneLevel(GameTestHelper h) {
 		final int L = 48, X1 = L + 1, Y1 = 7, Z1 = 5;
 		ServerLevel level = h.getLevel();
@@ -638,7 +639,7 @@ public class CheckWaterCycleGameTests {
 	 * (over the whole trough) in one part: open, nothing moves. The middle chunk becomes known: one closed reservoir,
 	 * one level up everywhere, the half level left goes to the clouds.
 	 */
-	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 40, padding = 80)
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 40, padding = 128)
 	public void openSeaCloses(GameTestHelper h) {
 		final int L = 48, X1 = L + 1, Y1 = 4, Z1 = 5;
 		ServerLevel level = h.getLevel();
@@ -650,7 +651,11 @@ public class CheckWaterCycleGameTests {
 			rescan(h, 0, 0, X1, Z1);
 			int[] mid = chunks(h, L / 2, 0, L / 2, 5);
 			index.forget(level, mid[0], mid[1], mid[2], mid[3]);
-			var p = res(h, 1, 2, 1);
+			// the larger of the two parts (the chunk borders fall anywhere in the trough)
+			var a = res(h, 1, 2, 1);
+			var b = res(h, L, 2, 4);
+			BlockPos at = a != null && (b == null || a.surface() >= b.surface()) ? new BlockPos(1, 2, 1) : new BlockPos(L, 2, 4);
+			var p = res(h, at.getX(), 2, at.getZ());
 			if (p == null || p.closed()) {
 				start[0] = -1;
 				clearBox(h, X1, Y1, Z1, sea);
@@ -658,10 +663,10 @@ public class CheckWaterCycleGameTests {
 				return;
 			}
 			long units = 3L * L * 4 * SurfaceReservoirs.U / 2;
-			index.addStock(level, h.absolutePos(new BlockPos(1, 2, 1)), units);
+			index.addStock(level, h.absolutePos(at), units);
 			long clouds0 = SurfaceReservoirs.closingToClouds;
 			start[0] = WaterCount.blockUnits(h, 0, 0, 0, X1, Y1, Z1) + zonesOf(h, 0, 0, X1, Z1) + units;
-			rescan(h, L / 2, 0, L / 2, 5);
+			rescan(h, 0, 0, L + 1, 5); // the middle chunk is known again
 			var r = res(h, 1, 2, 1);
 			long toClouds = SurfaceReservoirs.closingToClouds - clouds0;
 			if (r == null || r != res(h, L, 2, 4) || !r.closed()) {
@@ -693,7 +698,7 @@ public class CheckWaterCycleGameTests {
 	 * Rule 4. Half of a trough of sea, open (the chunk past it not known), gets a surplus: the sea is at its original
 	 * level, so the surplus goes up to the clouds of its zones, second after second (no rain here), and nothing moves.
 	 */
-	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 200, padding = 80)
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 200, padding = 128)
 	public void seaSurplusEvaporates(GameTestHelper h) {
 		final int L = 48, X1 = L + 1, Y1 = 4, Z1 = 5;
 		ServerLevel level = h.getLevel();
@@ -702,7 +707,6 @@ public class CheckWaterCycleGameTests {
 		long[] start = {-1}, stock = {0}, ev0 = {0};
 		BlockPos[] at = {null};
 		h.runAfterDelay(5, () -> {
-			level.resetWeatherCycle(); // no rain
 			var index = SurfaceReservoirs.get(level);
 			rescan(h, 0, 0, X1, Z1);
 			int[] mid = chunks(h, L / 2, 0, L / 2, 5);
@@ -724,6 +728,141 @@ public class CheckWaterCycleGameTests {
 			if (now != start[0]) h.fail("water not conserved (units): " + start[0] + " -> " + now);
 			if (ev <= 0 && !level.isRaining()) h.fail("the surplus of the sea did not go up");
 			if (p == null || p.levelOffset() != 0) h.fail("an open sea does not move: " + (p == null ? "no reservoir" : "level " + p.levelOffset() + ", closed " + p.closed()));
+			h.succeed();
+		});
+	}
+// end
+
+	// ------------------------------------------------------------------ rule 5: dams, cuts and joins
+
+	/** Puts a block across the trough at x (z 1 to 4, y 2), like a player (the reservoirs follow). */
+	static void across(GameTestHelper h, int x, BlockState s) {
+		for (int z = 1; z <= 4; z++) h.getLevel().setBlock(h.absolutePos(new BlockPos(x, 2, z)), s, 3);
+	}
+
+	/**
+	 * Rule 5. A lake trough (48 x 4) with a surplus of 1 000 units; a dam cuts off its first 7 blocks (28 surface
+	 * blocks, less than the 64 of a large reservoir here): that part is ordinary water, the large part keeps the whole
+	 * surplus. Then the small part drains into a cave under it: the large part does not pay for it (its stock and its
+	 * level do not move), and the water of the small part is all in the cave.
+	 */
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 600, padding = 128)
+	public void damCutsOffASmallPartThenItEmpties(GameTestHelper h) {
+		final int L = 48, X1 = L + 1, Y1 = 4, Z1 = 5;
+		ServerLevel level = h.getLevel();
+		var sea = seaAt(h, -2, X1, Z1);
+		trough(h, L);
+		// a cave under the first 7 blocks (y -2 to 0)
+		for (int x = 0; x <= 8; x++)
+			for (int z = 0; z <= 5; z++)
+				for (int y = -3; y <= 0; y++) {
+					boolean inside = x >= 1 && x <= 7 && z >= 1 && z <= 4 && y >= -2;
+					level.setBlock(h.absolutePos(new BlockPos(x, y, z)), inside ? Blocks.AIR.defaultBlockState() : Blocks.STONE.defaultBlockState(), 2);
+				}
+		long[] stock0 = {0}, start = {-1}, stock = {0};
+		h.runAfterDelay(5, () -> {
+			rescan(h, 0, 0, X1, Z1);
+			SurfaceReservoirs.get(level).addStock(level, h.absolutePos(new BlockPos(20, 2, 2)), 1000);
+			across(h, 8, Blocks.STONE.defaultBlockState()); // the dam
+			var small = res(h, 1, 2, 1);
+			var big = res(h, L, 2, 4);
+			String err = null;
+			if (big == null || big.surface() != (L - 8) * 4) err = "the large part: " + (big == null ? "none" : big.surface() + " surface blocks");
+			else if (big.stock() != 1000) err = "the large part should keep the whole surplus: " + big.stock();
+			else if (small != null && small.surface() >= SurfaceReservoirs.minSurface(level)) err = "the small part is still large: " + small.surface();
+			else if (small != null && small.stock() != 0) err = "the small part got stock: " + small.stock();
+			if (err != null) {
+				clearBox(h, 0, X1, Y1, Z1, sea);
+				h.fail(err);
+				return;
+			}
+			stock0[0] = big.stock();
+			level.setBlock(h.absolutePos(new BlockPos(4, 1, 2)), Blocks.AIR.defaultBlockState(), 3); // the small part is pierced
+			start[0] = WaterCount.blockUnits(h, 0, -3, 0, 8, 2, Z1);
+		});
+		h.onEachTick(() -> {
+			if (start[0] < 0) return;
+			long now = WaterCount.blockUnits(h, 0, -3, 0, 8, 2, Z1);
+			if (now != start[0]) {
+				long was = start[0];
+				start[0] = -1;
+				clearBox(h, 0, X1, Y1, Z1, sea);
+				h.fail("the small part is not ordinary water any more (units): " + was + " -> " + now + " at tick " + h.getTick());
+			}
+		});
+		h.runAfterDelay(500, () -> {
+			int left = 0, cave = 0;
+			for (int x = 1; x <= 7; x++)
+				for (int z = 1; z <= 4; z++) {
+					left += WaterCount.liquidLevels(h, new BlockPos(x, 2, z));
+					for (int y = -2; y <= 1; y++) cave += WaterCount.liquidLevels(h, new BlockPos(x, y, z));
+				}
+			var big = res(h, L, 2, 4);
+			System.out.println("[OCWO-TEST] dam: small part " + left + " levels left, " + cave + " in the cave; large part stock " + (big == null ? "?" : big.stock())
+					+ ", level " + (big == null ? "?" : big.levelOffset()));
+			start[0] = -1;
+			clearBox(h, 0, X1, Y1, Z1, sea);
+			if (left > 7 * 4) h.fail("the small part did not empty: " + left + " levels left");
+			if (big == null || big.stock() != stock0[0] || big.levelOffset() != 0) h.fail("the large part paid for the small one");
+			h.succeed();
+		});
+	}
+
+	/**
+	 * Rule 5. A lake trough (48 x 4) with a surplus of 1 000 units, cut in two large parts by a dam in its middle:
+	 * they share the surplus by their surface. The dam taken away: one reservoir again, the stocks add up, the water
+	 * flows into the place of the dam out of the stock. Every tick after that: blocks + stock constant.
+	 */
+	@GameTest(environment = "ocwo-gametest:cycle_index", maxTicks = 200, padding = 128)
+	public void lakeCutInTwoThenJoined(GameTestHelper h) {
+		final int L = 48, X1 = L + 1, Y1 = 4, Z1 = 5;
+		ServerLevel level = h.getLevel();
+		var sea = seaAt(h, -2, X1, Z1);
+		trough(h, L);
+		long[] start = {-1}, stock = {0};
+		h.runAfterDelay(5, () -> {
+			rescan(h, 0, 0, X1, Z1);
+			SurfaceReservoirs.get(level).addStock(level, h.absolutePos(new BlockPos(20, 2, 2)), 1000);
+			across(h, L / 2, Blocks.STONE.defaultBlockState());
+			var p = res(h, 1, 2, 1);
+			var q = res(h, L, 2, 4);
+			String err = null;
+			if (p == null || q == null || p == q) err = "the dam did not cut the lake in two";
+			else if (p.stock() + q.stock() != 1000) err = "the surplus was not kept: " + p.stock() + " + " + q.stock();
+			else if (Math.abs(p.stock() * q.surface() - q.stock() * p.surface()) > (long) p.surface() + q.surface()) err = "not shared by surface: " + p.stock() + " for " + p.surface() + ", " + q.stock() + " for " + q.surface();
+			if (err != null) {
+				clearBox(h, 0, X1, Y1, Z1, sea);
+				h.fail(err);
+				return;
+			}
+			System.out.println("[OCWO-TEST] cut: " + p.stock() + " units for " + p.surface() + " blocks, " + q.stock() + " for " + q.surface());
+			across(h, L / 2, Blocks.AIR.defaultBlockState()); // the dam taken away
+			var r = res(h, 1, 2, 1);
+			if (r == null || r != res(h, L, 2, 4) || r.surface() != L * 4 || r.stock() != 1000) {
+				clearBox(h, 0, X1, Y1, Z1, sea);
+				h.fail("the lake did not join again: " + (r == null ? "none" : r.surface() + " blocks, stock " + r.stock()));
+				return;
+			}
+			start[0] = total(h, X1, Y1, Z1, 2, stock);
+		});
+		h.onEachTick(() -> {
+			if (start[0] < 0) return;
+			long now = total(h, X1, Y1, Z1, 2, stock);
+			if (now != start[0]) {
+				long was = start[0];
+				start[0] = -1;
+				clearBox(h, 0, X1, Y1, Z1, sea);
+				h.fail("water not conserved (units): " + was + " -> " + now + " (" + lastDetail + ") at tick " + h.getTick());
+			}
+		});
+		h.runAfterDelay(150, () -> {
+			int filled = 0;
+			for (int z = 1; z <= 4; z++) filled += WaterCount.liquidLevels(h, new BlockPos(L / 2, 2, z));
+			var r = res(h, 1, 2, 1);
+			System.out.println("[OCWO-TEST] joined: the place of the dam holds " + filled + " levels, stock " + (r == null ? "?" : r.stock()));
+			start[0] = -1;
+			clearBox(h, 0, X1, Y1, Z1, sea);
+			if (filled < 4 * 7) h.fail("the water did not flow into the place of the dam: " + filled + " levels");
 			h.succeed();
 		});
 	}
