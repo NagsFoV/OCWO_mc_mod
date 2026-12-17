@@ -249,4 +249,29 @@ public class CheckWaterCycleGameTests {
 				for (int y = 1; y <= 5; y++) sum += WaterCount.moisture(h, new BlockPos(x, y, z));
 		return sum;
 	}
+
+	/**
+	 * Rule 8. The zone of the build gets 1 000 units of deep reserve; with {@code ocwo:geothermal_rate} 16, every second
+	 * 16 of them go up to the clouds of the same zone: after 5 seconds, 80 units went up, reserve + clouds unchanged.
+	 */
+	@GameTest(environment = "ocwo-gametest:cycle_geothermal", maxTicks = 200, padding = 32)
+	public void deepReserveGoesUpToTheClouds(GameTestHelper h) {
+		ServerLevel level = h.getLevel();
+		var ledger = io.github.nagsfov.ocwo.fluids.WaterReserves.get(level);
+		BlockPos at = h.absolutePos(new BlockPos(1, 1, 1));
+		long zone = io.github.nagsfov.ocwo.fluids.WaterReserves.zone(at);
+		long[] r0 = {0}, c0 = {0};
+		h.runAfterDelay(1, () -> {
+			ledger.giveUnits(level, at, 1000);
+			r0[0] = ledger.reserveOf(zone);
+			c0[0] = ledger.cloudsOf(zone);
+		});
+		h.runAfterDelay(102, () -> {
+			long up = r0[0] - ledger.reserveOf(zone), clouds = ledger.cloudsOf(zone) - c0[0];
+			System.out.println("[OCWO-TEST] geothermal: " + up + " units went up in 100 ticks, clouds +" + clouds);
+			if (up != 80) h.fail("expected 80 units up in 5 seconds, got " + up);
+			if (clouds != up) h.fail("the clouds got " + clouds + " units for " + up + " that left the reserve");
+			h.succeed();
+		});
+	}
 }

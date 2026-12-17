@@ -98,5 +98,7 @@
 	"ocwo.debug.block.sealed": "Sealed: moisture goes through like clay (lake bed)",
 	"ocwo.debug.res.sealed": "OCWO ground looked at: %s",
 	"ocwo.debug.res.sealed.yes": "sealed (moisture goes through like clay)",
-	"ocwo.debug.res.sealed.no": "not sealed"
+	"ocwo.debug.res.sealed.no": "not sealed",
+	"gamerule.ocwo.geothermal_rate": "Geothermal rate (units per second)",
+	"gamerule.ocwo.geothermal_rate.description": "Units of each zone's deep reserve that the heat of the depths sends up to its clouds every second (16 units = 1 water level). 0 = none"
 }

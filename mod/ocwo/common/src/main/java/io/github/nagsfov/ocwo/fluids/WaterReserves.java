@@ -195,6 +195,31 @@ public final class WaterReserves extends SavedData {
 		return whole;
 	}
 
+	// ------------------------------------------------------------------ geothermal heat (07 rule 8)
+
+	/** Diagnostics and tests: units sent up by the geothermal heat (since the server started). */
+	public static long geothermalUnits;
+
+	/**
+	 * Every second: the deep reserve of each zone slowly goes up to its clouds, {@code ocwo:geothermal_rate} units per
+	 * zone (never more than it holds). Deterministic: zones in the order they were first used.
+	 */
+	public void geothermal(ServerLevel level) {
+		if (level.getGameTime() % 20 != 0) return;
+		int rate = OcwoFluidGameRules.GEOTHERMAL_RATE == null ? 1 : level.getGameRules().get(OcwoFluidGameRules.GEOTHERMAL_RATE);
+		if (rate <= 0 || reserves.isEmpty()) return;
+		long[] zones = reserves.keySet().toLongArray();
+		for (long z : zones) {
+			long r = reserves.get(z);
+			if (r <= 0) continue;
+			long up = Math.min(rate, r);
+			reserves.put(z, r - up);
+			geothermalUnits += up;
+			toClouds(level, new BlockPos((zoneX(z) << 6) + 32, level.getSeaLevel(), (zoneZ(z) << 6) + 32), up);
+		}
+		setDirty();
+	}
+
 	// ------------------------------------------------------------------ zone sources
 
 	/**

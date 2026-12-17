@@ -85,5 +85,7 @@
 	"ocwo.debug.block.sealed": "Colmaté : l'humidité passe comme dans l'argile (fond de lac)",
 	"ocwo.debug.res.sealed": "OCWO sol regardé : %s",
 	"ocwo.debug.res.sealed.yes": "colmaté (l'humidité passe comme dans l'argile)",
-	"ocwo.debug.res.sealed.no": "non colmaté"
+	"ocwo.debug.res.sealed.no": "non colmaté",
+	"gamerule.ocwo.geothermal_rate": "Débit géothermique (unités par seconde)",
+	"gamerule.ocwo.geothermal_rate.description": "Unités de la réserve profonde de chaque zone que la chaleur des profondeurs fait monter à ses nuages chaque seconde (16 unités = 1 niveau d'eau). 0 = rien"
 }

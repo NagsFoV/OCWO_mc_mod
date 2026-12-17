@@ -42,6 +42,10 @@ public class OcwoFluidGameRules {
 	public static final GameRule<Double> SEALING_DAYS = enabled()
 			? Services.PLATFORM.registerDoubleRule("sealing_days", 3.0, 0D, 1000D) : null;
 
+	/** Geothermal heat (07 rule 8): units of each zone's reserve that go up to its clouds every second. */
+	public static final GameRule<Integer> GEOTHERMAL_RATE = enabled()
+			? Services.PLATFORM.registerIntRule("geothermal_rate", 1, 0, 1_000_000) : null;
+
 	/** Sponges dry slowly in the open in hot, dry biomes (to the clouds). */
 	public static final GameRule<Boolean> SPONGE_DRYING = enabled()
 			? Services.PLATFORM.registerBooleanRule("sponge_drying", true) : null;
